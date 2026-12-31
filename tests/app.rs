@@ -1,0 +1,495 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
+use serde_json::{Value, json};
+use tucci::app::{App, Effect, Event, Focus, Mode};
+use tucci::ui;
+
+struct Driver {
+    app: App,
+    effects: Vec<Effect>,
+}
+
+fn thread(id: &str, minute: u32, patch: Value) -> Value {
+    let mut base = json!({
+        "id": id, "projectId": "p1", "title": format!("conversa {id}"), "interactionMode": "default",
+        "runtimeMode": "approval-required", "worktreePath": null,
+        "modelSelection": {"instanceId": "codex", "model": "m"},
+        "lineage": {"parentThreadId": null, "relationshipToParent": null},
+        "latestRunId": null, "status": "idle", "pendingRuntimeRequest": null, "hasActionableProposedPlan": false,
+        "updatedAt": "2026-01-01T10:00:00.000Z", "latestUserMessageAt": format!("2026-01-01T10:{minute:02}:00.000Z"),
+        "archivedAt": null, "settledOverride": null, "pinnedAt": null
+    });
+    for (key, value) in patch.as_object().unwrap() {
+        base[key] = value.clone();
+    }
+    base
+}
+fn updated(thread: Value) -> Event {
+    Event::Shell(
+        json!({"kind": "thread.updated", "sequence": 2, "location": "active", "thread": thread}),
+    )
+}
+
+impl Driver {
+    /// Sidebar rows: p1, b, a, p2.
+    fn new() -> Self {
+        let mut driver = Self {
+            app: App::new(),
+            effects: vec![],
+        };
+        let project = |id: &str| json!({"id": id, "title": format!("projeto {id}"), "workspaceRoot": format!("/w/{id}"), "defaultModelSelection": null, "archivedAt": null});
+        driver.on(Event::Connected);
+        driver.on(Event::Config(json!({"type": "snapshot", "config": {"providers": [
+            {"instanceId": "off", "enabled": false, "status": "disabled", "models": [{"slug": "x", "isDefault": true}]},
+            {"instanceId": "codex", "enabled": true, "status": "ready", "models": [{"slug": "a"}, {"slug": "padrao", "isDefault": true}]}
+        ]}})));
+        driver.on(Event::Shell(json!({"kind": "snapshot", "snapshot": {
+            "projects": [project("p1"), project("p2")], "threads": [thread("a", 1, json!({})), thread("b", 2, json!({}))]
+        }})));
+        driver.screen();
+        driver.effects.clear();
+        driver
+    }
+    fn on(&mut self, event: Event) -> &mut Self {
+        self.effects.extend(self.app.handle(event));
+        self
+    }
+    fn key(&mut self, code: KeyCode, modifiers: KeyModifiers) -> &mut Self {
+        self.on(Event::Key(KeyEvent::new(code, modifiers)))
+    }
+    fn ctrl(&mut self, c: char) -> &mut Self {
+        self.key(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+    fn typed(&mut self, text: &str) -> &mut Self {
+        for c in text.chars() {
+            self.key(KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        self
+    }
+    fn press(&mut self, code: KeyCode) -> &mut Self {
+        self.key(code, KeyModifiers::NONE)
+    }
+    fn take(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+    fn at(&self) -> (Focus, Mode) {
+        (self.app.focus, self.app.mode)
+    }
+    fn open_b(&mut self) -> &mut Self {
+        self.typed("j").press(KeyCode::Enter);
+        self.thread("b", vec![], vec![], "completed");
+        self.effects.clear();
+        self
+    }
+    fn thread(
+        &mut self,
+        id: &str,
+        items: Vec<Value>,
+        requests: Vec<Value>,
+        run: &str,
+    ) -> &mut Self {
+        let rows: Vec<_> = items
+            .iter()
+            .map(|item| json!({"visibility": "local", "item": item}))
+            .collect();
+        self.on(Event::Thread { id: id.into(), update: json!({"kind": "snapshot", "projection": {
+            "runs": [{"id": "r1", "status": run, "startedAt": "2026-01-01T00:00:00Z"}], "messages": [],
+            "turnItems": items, "visibleTurnItems": rows, "runtimeRequests": requests}}) })
+    }
+    fn approval(&mut self, id: &str) -> &mut Self {
+        let item = json!({"id": format!("i{id}"), "type": "approval_request", "ordinal": 2, "runId": "r1", "status": "waiting", "requestId": id, "requestKind": "command", "prompt": "touch x"});
+        let request = json!({"id": id, "kind": "command", "status": "pending", "responseCapability": {"type": "live"}});
+        self.thread("b", vec![item], vec![request], "waiting")
+    }
+    fn screen(&mut self) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| ui::draw(frame, &mut self.app))
+            .unwrap();
+        self.effects.extend(self.app.take_layout_effects());
+        let buffer = terminal.backend().buffer().clone();
+        let rows = buffer
+            .content
+            .chunks(100)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>());
+        rows.collect::<Vec<_>>().join("\n")
+    }
+}
+
+#[test]
+fn selects_and_opens_a_chat() {
+    let mut d = Driver::new();
+    d.typed("jj").press(KeyCode::Enter);
+    assert_eq!(
+        d.take(),
+        [Effect::Open("a".into()), Effect::Visit("a".into())]
+    );
+    assert_eq!((d.app.open_thread(), d.app.focus), (Some("a"), Focus::Chat));
+}
+
+#[test]
+fn selection_follows_the_thread_when_rows_move() {
+    let mut d = Driver::new();
+    d.typed("jj");
+    d.on(updated(thread("a", 30, json!({}))));
+    d.press(KeyCode::Enter);
+    assert_eq!(d.app.open_thread(), Some("a"));
+}
+
+#[test]
+fn ctrl_hjkl_moves_between_panes() {
+    let mut d = Driver::new();
+    d.open_b();
+    d.ctrl('j');
+    assert_eq!(d.at(), (Focus::Composer, Mode::Normal));
+    d.ctrl('h');
+    assert_eq!(d.app.focus, Focus::Sidebar);
+    d.ctrl('l');
+    assert_eq!(d.app.focus, Focus::Composer, "returns to the pane it left");
+    d.ctrl('k').ctrl('k');
+    assert_eq!(d.app.focus, Focus::Chat);
+    d.typed("i").ctrl('h');
+    assert_eq!(
+        d.at(),
+        (Focus::Sidebar, Mode::Normal),
+        "also leaves insert mode"
+    );
+}
+
+#[test]
+fn composes_in_insert_mode_and_sends_on_enter() {
+    let mut d = Driver::new();
+    d.open_b();
+    d.typed("iqj");
+    assert_eq!(
+        (d.at(), d.app.composer_text()),
+        ((Focus::Composer, Mode::Insert), "qj")
+    );
+    d.key(KeyCode::Enter, KeyModifiers::ALT)
+        .typed("olá")
+        .press(KeyCode::Enter);
+    assert_eq!(
+        d.take(),
+        [Effect::Send {
+            thread: "b".into(),
+            text: "qj\nolá".into(),
+            queue: false
+        }]
+    );
+    assert_eq!(d.app.composer_text(), "");
+    d.press(KeyCode::Enter);
+    assert_eq!(d.take(), [], "empty messages are not sent");
+    d.press(KeyCode::Esc);
+    assert_eq!(d.app.mode, Mode::Normal);
+    d.on(Event::Paste("a\nb".into()));
+    assert_eq!(d.app.composer_text(), "a\nb");
+    assert_eq!(d.take(), [], "a paste never submits");
+}
+
+#[test]
+fn a_busy_thread_queues_and_a_failed_send_gives_the_text_back() {
+    let mut d = Driver::new();
+    d.open_b().thread("b", vec![], vec![], "running");
+    d.typed("ioi").press(KeyCode::Enter);
+    assert_eq!(
+        d.take(),
+        [Effect::Send {
+            thread: "b".into(),
+            text: "oi".into(),
+            queue: true
+        }]
+    );
+    d.on(Event::Sent {
+        thread: "b".into(),
+        text: "oi".into(),
+        error: Some("recusado".into()),
+    });
+    assert_eq!(d.app.composer_text(), "oi");
+    assert!(d.app.notice.as_deref().unwrap().contains("recusado"));
+    d.on(Event::Disconnected("queda".into()))
+        .press(KeyCode::Enter);
+    assert_eq!(d.take(), []);
+    assert_eq!(d.app.composer_text(), "oi", "offline keeps the draft");
+}
+
+#[test]
+fn drafts_stay_with_their_thread() {
+    let mut d = Driver::new();
+    d.open_b()
+        .typed("irascunho")
+        .ctrl('h')
+        .typed("j")
+        .press(KeyCode::Enter);
+    assert_eq!(
+        (d.app.open_thread(), d.app.composer_text()),
+        (Some("a"), "")
+    );
+    d.ctrl('h').typed("k").press(KeyCode::Enter);
+    assert_eq!(d.app.composer_text(), "rascunho");
+}
+
+#[test]
+fn creates_a_thread_in_the_selected_project() {
+    let mut d = Driver::new();
+    d.typed("Gn");
+    assert_eq!(d.at(), (Focus::Composer, Mode::Insert));
+    d.typed("oi").press(KeyCode::Enter);
+    assert_eq!(
+        d.take(),
+        [Effect::Launch {
+            project: "p2".into(),
+            text: "oi".into(),
+            model: json!({"instanceId": "codex", "model": "padrao"})
+        }]
+    );
+    d.on(Event::Launched {
+        project: "p2".into(),
+        text: "oi".into(),
+        result: Ok("novo".into()),
+    });
+    assert_eq!(
+        d.take(),
+        [Effect::Open("novo".into()), Effect::Visit("novo".into())]
+    );
+}
+
+#[test]
+fn providers_are_followed_live() {
+    let mut d = Driver {
+        app: App::new(),
+        effects: vec![],
+    };
+    let project = json!({"id": "p", "title": "P", "workspaceRoot": "/w", "defaultModelSelection": null, "archivedAt": null});
+    d.on(Event::Connected).on(Event::Shell(
+        json!({"kind": "snapshot", "snapshot": {"projects": [project], "threads": []}}),
+    ));
+    d.typed("noi").press(KeyCode::Enter);
+    assert!(
+        d.app.notice.as_deref().unwrap().contains("carregando"),
+        "{:?}",
+        d.app.notice
+    );
+    d.on(Event::Config(
+        json!({"type": "snapshot", "config": {"providers": []}}),
+    ))
+    .press(KeyCode::Enter);
+    assert!(d.app.notice.as_deref().unwrap().contains("nenhum provedor"));
+    d.on(Event::Config(
+        json!({"type": "providerStatuses", "payload": {"providers": [
+        {"instanceId": "c", "enabled": true, "status": "ready", "models": [{"slug": "m"}]}]}}),
+    ));
+    d.on(Event::Config(
+        json!({"type": "settingsUpdated", "payload": {"settings": {}}}),
+    ))
+    .press(KeyCode::Enter);
+    assert!(
+        matches!(&d.take()[..], [Effect::Launch { text, .. }] if text == "oi"),
+        "the text was kept"
+    );
+}
+
+#[test]
+fn approvals_need_an_explicit_choice_and_a_new_request_resets_it() {
+    let mut d = Driver::new();
+    d.open_b().approval("q1");
+    assert_eq!(
+        (d.app.focus, d.take()),
+        (Focus::Chat, vec![]),
+        "a request never steals focus"
+    );
+    let screen = d.screen();
+    assert!(
+        screen.contains("touch x") && screen.contains("Aprovar"),
+        "{screen}"
+    );
+    d.typed("a").press(KeyCode::Enter);
+    assert_eq!((d.app.focus, d.take()), (Focus::Request, vec![]));
+    d.typed("jj").approval("q2").press(KeyCode::Enter);
+    assert_eq!(d.take(), [], "the choice belonged to the previous request");
+    d.typed("k").press(KeyCode::Enter);
+    assert_eq!(
+        d.take(),
+        [Effect::Respond {
+            thread: "b".into(),
+            request: "q2".into(),
+            response: json!({"decision": "accept"})
+        }]
+    );
+    d.press(KeyCode::Enter).typed("a").press(KeyCode::Enter);
+    assert_eq!(d.take(), [], "answered once");
+    d.on(Event::Responded {
+        request: "q2".into(),
+        error: Some("caiu".into()),
+    });
+    assert!(
+        d.screen().contains("touch x"),
+        "a failed answer can be retried"
+    );
+}
+
+#[test]
+fn answers_a_question_with_custom_text() {
+    let mut d = Driver::new();
+    d.open_b();
+    let item = json!({"id": "i", "type": "user_input_request", "ordinal": 2, "runId": "r1", "status": "waiting", "requestId": "q", "questions": [{"id": "cor", "header": "Cor", "question": "Qual cor?", "options": [{"label": "Azul", "description": "fria"}]}]});
+    d.thread("b", vec![item], vec![json!({"id": "q", "kind": "user_input", "status": "pending", "responseCapability": {"type": "live"}})], "waiting");
+    d.typed("aiRoxo");
+    assert_eq!(d.at(), (Focus::Request, Mode::Insert));
+    d.press(KeyCode::Enter);
+    assert_eq!(
+        d.take(),
+        [Effect::Respond {
+            thread: "b".into(),
+            request: "q".into(),
+            response: json!({"answers": {"cor": "Roxo"}})
+        }]
+    );
+    assert_eq!(d.app.mode, Mode::Normal);
+}
+
+fn with_terminal(d: &mut Driver) {
+    d.open_b().ctrl('t');
+    d.on(Event::Term { thread: "b".into(), update: json!({"type": "snapshot", "snapshot": {"status": "running", "history": "$ ", "cols": 40, "rows": 8}}) });
+}
+
+#[test]
+fn ctrl_t_opens_a_shell_in_the_workspace_that_gets_every_key() {
+    let mut d = Driver::new();
+    d.ctrl('t');
+    assert_eq!(d.take(), [], "a T3 terminal belongs to a thread");
+    d.open_b();
+    d.screen();
+    d.take();
+    d.ctrl('t');
+    let effects = d.take();
+    assert!(
+        matches!(&effects[..], [Effect::TermOpen { thread, cwd, rows, cols }] if thread == "b" && cwd == "/w/p1" && *rows > 3 && *cols > 20),
+        "{effects:?}"
+    );
+    d.on(Event::Term { thread: "b".into(), update: json!({"type": "snapshot", "snapshot": {"status": "running", "history": "", "cols": 40, "rows": 8}}) });
+    d.typed("q")
+        .ctrl('h')
+        .ctrl('c')
+        .ctrl('l')
+        .press(KeyCode::Esc)
+        .press(KeyCode::Up);
+    let sent: Vec<_> = d
+        .take()
+        .into_iter()
+        .map(|effect| match effect {
+            Effect::TermWrite {
+                data, reply: false, ..
+            } => data,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(sent, ["q", "\x08", "\x03", "\x0c", "\x1b", "\x1b[A"]);
+}
+
+#[test]
+fn leaving_the_terminal_keeps_the_shell_alive() {
+    let mut d = Driver::new();
+    with_terminal(&mut d);
+    d.take();
+    // Terminals send Ctrl+] as 0x1d, which crossterm reports as Ctrl+5.
+    d.ctrl('5');
+    assert_eq!(d.at(), (Focus::Terminal, Mode::Normal));
+    d.ctrl('k');
+    assert_eq!(d.app.focus, Focus::Composer);
+    d.ctrl('j').typed("i").ctrl('t');
+    assert!(!d.app.terminal_visible());
+    assert_eq!(d.at(), (Focus::Composer, Mode::Normal));
+    d.ctrl('t');
+    assert!(d.app.terminal_visible());
+    assert_eq!(d.take(), [], "the same session is shown again");
+    d.on(Event::Term {
+        thread: "b".into(),
+        update: json!({"type": "output", "data": "\u{1b}[6n"}),
+    });
+    assert_eq!(
+        d.take(),
+        [Effect::TermWrite {
+            thread: "b".into(),
+            data: "\x1b[1;3R".into(),
+            reply: true
+        }]
+    );
+}
+
+#[test]
+fn an_ended_shell_returns_to_normal_mode_and_can_be_reopened() {
+    let mut d = Driver::new();
+    with_terminal(&mut d);
+    d.on(Event::Term {
+        thread: "b".into(),
+        update: json!({"type": "exited", "exitCode": 0}),
+    });
+    assert_eq!(d.at(), (Focus::Terminal, Mode::Normal));
+    d.take();
+    d.typed("i");
+    assert!(matches!(d.take()[..], [Effect::TermOpen { .. }]));
+}
+
+#[test]
+fn quits_only_from_normal_mode() {
+    let mut d = Driver::new();
+    d.open_b().typed("iq").ctrl('c');
+    assert_eq!((d.take(), d.app.mode), (vec![], Mode::Normal));
+    d.ctrl('c');
+    assert_eq!(d.take(), [], "Ctrl+C only explains how to quit");
+    d.typed("q");
+    assert_eq!(d.take(), [Effect::Quit]);
+}
+
+#[test]
+fn seeing_a_run_finish_marks_it_as_read_once() {
+    let mut d = Driver::new();
+    d.open_b();
+    let done = thread(
+        "b",
+        2,
+        json!({"latestRunId": "r", "status": "completed", "latestRunCompletedAt": "2026-01-01T11:00:00.000Z"}),
+    );
+    d.on(updated(done.clone())).on(updated(done));
+    assert_eq!(d.take(), [Effect::Visit("b".into())]);
+}
+
+#[test]
+fn draws_statuses_messages_and_no_control_characters() {
+    let mut d = Driver::new();
+    d.on(updated(thread(
+        "a",
+        1,
+        json!({"latestRunId": "r", "status": "running", "title": "x\u{1b}]0;mal\u{7}y"}),
+    )));
+    let request = json!({"id": "q", "kind": "command", "createdAt": "2026-01-01T10:00:00.000Z"});
+    d.on(updated(thread(
+        "b",
+        2,
+        json!({"latestRunId": "r", "status": "running", "pendingRuntimeRequest": request}),
+    )));
+    d.typed("j").press(KeyCode::Enter);
+    let long = format!("início\u{1b}[2J {} final", "palavra ".repeat(200));
+    d.thread("b", vec![json!({"id": "m", "type": "assistant_message", "ordinal": 1, "runId": "r1", "status": "completed", "text": long})], vec![], "running");
+    let screen = d.screen();
+    for wanted in ["trabalhando", "aprovação pendente", "xy", "final", "NORMAL"] {
+        assert!(screen.contains(wanted), "missing {wanted}:\n{screen}");
+    }
+    assert!(!screen.contains("início"), "follows the end of the chat");
+    d.typed("g");
+    assert!(d.screen().contains("início"));
+    d.typed("G");
+    assert!(d.screen().contains("final"));
+    assert!(!screen.chars().any(|c| c.is_control() && c != '\n'));
+}
+
+#[test]
+fn survives_tiny_windows() {
+    let mut d = Driver::new();
+    with_terminal(&mut d);
+    d.approval("q");
+    for (width, height) in [(1, 1), (5, 3), (20, 6), (300, 5)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| ui::draw(frame, &mut d.app)).unwrap();
+    }
+}

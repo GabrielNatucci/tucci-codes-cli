@@ -1,0 +1,32 @@
+[package]
+name = "tucci-codes-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Unofficial terminal UI client for T3 Code"
+publish = false
+
+[[bin]]
+name = "tucci"
+path = "src/main.rs"
+
+[lib]
+name = "tucci"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+clap = { version = "4.6.10", features = ["derive"] }
+crossterm = { version = "0.29.0", features = ["event-stream"] }
+futures-util = "0.3.34"
+ratatui = "0.30.2"
+serde_json = "1.0.158"
+tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "io-util"] }
+tokio-tungstenite = "0.30.0"
+unicode-width = "0.2.3"
+uuid = { version = "1.26.1", features = ["v4"] }
+vt100 = "0.18.1"
+
+[dev-dependencies]
+portable-pty = "0.9.0"

@@ -1,0 +1,128 @@
+# Tucci codes CLI
+
+Cliente de terminal **não oficial** para o [T3 Code](https://github.com/pingdotgg/t3code), escrito em Rust. Mostra as conversas do seu servidor T3 local com o status de cada uma, e permite abrir, criar, conversar, responder a pedidos do agente e usar um terminal do projeto, tudo pelo teclado.
+
+O `tucci` é só uma interface: conversas, agentes e terminais são os do servidor T3. Não tem vínculo com a T3 Tools Inc.
+
+## Requisitos
+
+- Linux (testado) ou outro Unix. Windows não funciona.
+- Rust 1.88 ou mais novo, para compilar.
+- O `t3` oficial no `PATH`. Testado com `v0.1.19-nightly.20261231.7085`; o protocolo é interno do T3 e pode mudar em outras versões.
+- Um servidor T3 rodando nesta máquina, com ao menos um projeto e um provedor configurado.
+
+## Instalar e rodar
+
+```sh
+cargo build --locked --release
+
+# Em um terminal, se o T3 ainda não estiver rodando:
+t3 serve
+
+# Uma vez por projeto, se ele ainda não estiver no T3:
+t3 project add /caminho/do/projeto
+
+# Em outro terminal:
+./target/release/tucci
+```
+
+Para instalar em `~/.cargo/bin`: `cargo install --locked --path .`
+
+| Opção | Efeito |
+| --- | --- |
+| `--base-dir PASTA` | Pasta de dados do T3. Padrão: `$T3CODE_HOME` ou `~/.t3`. |
+| `--t3-bin ARQUIVO` | Executável `t3` a usar. Padrão: `t3` do `PATH`. |
+| `--runtime-mode MODO` | Permissões das conversas **criadas aqui**: `approval-required` (padrão), `auto-accept-edits`, `auto` ou `full-access`. |
+| `TUCCI_T3_TOKEN` (ambiente) | Usa este token em vez de emitir um. Ele não é renovado nem revogado pelo `tucci`. |
+
+O padrão do próprio T3 é `full-access`; aqui é `approval-required`, para que nada seja liberado sem você pedir. Conversas que já existem mantêm o modo delas, mostrado no título da caixa de mensagem.
+
+## Teclas
+
+O modo atual aparece no canto inferior esquerdo.
+
+**NORMAL**
+
+| Tecla | Ação |
+| --- | --- |
+| `Ctrl+h` `Ctrl+j` `Ctrl+k` `Ctrl+l` | Move o foco entre os painéis |
+| `j` `k` ou setas | Move a seleção na lista; rola a conversa ou o terminal |
+| `g` `G`, `Ctrl+d` `Ctrl+u`, `PageDown` `PageUp` | Início, fim, meia página |
+| `Enter` | Na lista, abre a conversa |
+| `n` | Nova conversa no projeto selecionado |
+| `i` | Escreve (na conversa, na resposta ou no terminal, conforme o foco) |
+| `a` | Vai para o pedido pendente da conversa |
+| `Ctrl+t` | Mostra ou esconde o terminal da conversa |
+| `q` | Sai (`Ctrl+c` não encerra o `tucci`) |
+
+**INSERÇÃO**: `Enter` envia, `Alt+Enter` quebra a linha, `Esc` volta ao NORMAL. Uma mensagem enviada enquanto o agente trabalha entra na fila do T3 e aparece como "na fila".
+
+**Pedido pendente**: `j`/`k` escolhe, `Espaço` marca, `i` escreve uma resposta livre quando a pergunta permite, `Enter` confirma. Nada vem marcado: `Enter` sozinho não aprova nada.
+
+**TERMINAL**: todas as teclas vão para o shell, inclusive `Esc`, `Ctrl+c`, `Ctrl+d` e `Ctrl+h/j/k/l`. As exceções são `Ctrl+]`, que volta ao NORMAL, e `Ctrl+t`, que esconde o painel sem encerrar o shell. Depois de um `exit`, `i` abre outro shell.
+
+Se o seu terminal ou tmux já usa `Ctrl+h/j/k/l`, a tecla não chega ao `tucci`. Em terminais antigos, `Ctrl+h` pode ser igual a Backspace.
+
+## Status das conversas
+
+A ordem de prioridade é a da barra lateral do T3. Vale o primeiro que se aplica:
+
+1. aprovação pendente
+2. aguarda resposta / precisa de você
+3. pedido de convidado
+4. conectando, reconectando ou offline (só em conversas em atividade)
+5. preparando, trabalhando, limite de uso, em espera ou falhou, conforme a execução
+6. plano pronto
+7. concluído (ainda não lido)
+8. ocioso, sem rótulo
+
+Pedidos de subagentes aparecem na conversa principal.
+
+## Como funciona
+
+- **Endereço:** lido de `<base-dir>/userdata/server-runtime.json`, escrito pelo servidor.
+- **Sessão:** `t3 auth session issue` emite um token de 12 h só com `orchestration:read`, `orchestration:operate`, `terminal:read` e `terminal:operate`. Ele fica na memória e é revogado na saída.
+- **Transporte:** o WebSocket do próprio T3 (`/ws?orchestrationProtocol=2`, Effect RPC em JSON), com o token no cabeçalho `Authorization`.
+- **Ao vivo:** `orchestration.subscribeShell`, `orchestration.subscribeThread`, `subscribeServerConfig` e `terminal.attach`, sem polling.
+- **Ações:** `orchestration.launchThread`, `orchestration.dispatchCommand` e `terminal.write`, `resize` e `close`.
+- **Queda de conexão:** tenta de novo a cada 2 s. Um comando sem confirmação é reenviado com o mesmo `commandId`, que o T3 não executa duas vezes.
+
+## Segurança
+
+- O token só é enviado por `http` a endereços de loopback. Outros são recusados.
+- Nenhuma aprovação é automática. O texto a aprovar mostra caracteres invisíveis como `<U+XXXX>`.
+- Sequências de controle em títulos, mensagens e pedidos são removidas antes de desenhar. A saída do shell passa por um emulador, então não altera título, área de transferência ou tela do seu terminal.
+- Com `SIGTERM`, `SIGHUP` ou `SIGINT` o `tucci` também restaura a tela, fecha seus shells e revoga o token. Com `SIGKILL` isso não acontece: o token vale até expirar. Para revogar antes, use `t3 auth session list` e `t3 auth session revoke <id>`.
+
+## Limites
+
+- Só o servidor T3 local; não há ambientes remotos nem HTTPS.
+- Só o histórico que o T3 envia ao abrir a conversa. O restante deve ser visto no T3.
+- O texto do agente chega como o servidor o entrega. Na configuração padrão testada, a resposta aparece inteira ao terminar.
+- Conversas arquivadas, encerradas e de subagentes não aparecem na lista. As adiadas aparecem como as outras.
+- Uma conversa nova usa a pasta do projeto (sem worktree), o modelo padrão do projeto ou do primeiro provedor pronto, e a primeira linha como título.
+- Não há anexos, troca de modelo, interrupção do agente, nem renomear ou arquivar.
+- Pedidos de segredo, link ou ferramenta dinâmica são mostrados, mas precisam ser respondidos no T3.
+- Abrir uma conversa a marca como lida no T3.
+- O terminal é básico: um por conversa, sem mouse. Pertence ao `tucci`, não aos terminais abertos no app, e é encerrado na saída. Teclas digitadas sem conexão são descartadas, com aviso.
+
+## Testes
+
+```sh
+cargo fmt --check
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
+```
+
+Os testes de ponta a ponta rodam o binário em um pseudoterminal contra o `t3` instalado. Cada um cria um servidor em loopback, com `HOME` e dados temporários, sem tocar no seu `~/.t3`. Precisam de Python 3. O provedor é um roteiro (`tests/fixtures/fake_codex.py`), então nenhum modelo é chamado:
+
+```sh
+cargo test --locked --test live_t3 -- --ignored --test-threads=1
+```
+
+Use `TUCCI_T3_BIN=/caminho/do/t3` para testar outro executável.
+
+## Créditos
+
+As regras de status e de organização da lista foram portadas do T3 Code (MIT, © 2026 T3 Tools Inc.).
