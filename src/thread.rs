@@ -16,6 +16,8 @@ pub enum EntryKind {
     Assistant,
     Reasoning,
     Plan,
+    /// The agent's task list, one `[x] step` per line.
+    Tasks,
     Tool,
     Notice,
     Error,
@@ -225,7 +227,7 @@ impl ThreadView {
             "assistant_message" => (EntryKind::Assistant, self.body(item)),
             "reasoning" => (EntryKind::Reasoning, field("text").into()),
             "proposed_plan" => (EntryKind::Plan, field("markdown").into()),
-            "todo_list" => (EntryKind::Plan, todo_list(item)),
+            "todo_list" => (EntryKind::Tasks, todo_list(item)),
             "command_execution" => (EntryKind::Tool, command(item)),
             "file_change" => (EntryKind::Tool, file_change(item)),
             "file_search" => (

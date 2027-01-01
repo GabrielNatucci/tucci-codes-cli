@@ -336,6 +336,45 @@ fn chats_approvals_and_questions() {
     );
 }
 
+#[test]
+#[ignore = "starts an isolated real T3 server"]
+fn formats_markdown_in_the_users_terminal() {
+    let server = Server::start("markdown");
+    let mut tui = Tui::start(&server);
+    tui.see("sandbox")
+        .keys("n")
+        .see("fake-model")
+        .keys("formatar\r")
+        .see("Entidade  inofensiva. <b>html</b>")
+        .keys("\x1b");
+    tui.see("Arquivo     │ Linhas │ Nota")
+        .see("ui.rs       │    601 │ 🦀 ok");
+    tui.keys("\x0b").keys("g").see("Resumo da mudança");
+    let screen = tui.contents();
+    for wanted in [
+        "▌ você",
+        "◆ agente",
+        "CommonMark e a documentação, além de texto",
+        "2. Mudar o código",
+        "   ◦ item aninhado",
+        "     ▪ mais fundo",
+        "[✓] testes",
+        "▎ Citação com ênfase em duas linhas",
+        "▎ Aviso",
+        "╭─ rust ─",
+        r#"│     println!("olá, 世界");"#,
+    ] {
+        assert!(screen.contains(wanted), "missing {wanted}:\n{screen}");
+    }
+    tui.keys("q");
+    assert!(tui.exit().success());
+    tui.restored();
+    let raw = String::from_utf8_lossy(&tui.raw.lock().unwrap()).into_owned();
+    for unwanted in ["SEQUESTRADO", "example.com", "\x1b]"] {
+        assert!(!raw.contains(unwanted), "{unwanted:?} reached the terminal");
+    }
+}
+
 /// Chats that exist before the client connects, started like an agent or `t3 thread` does.
 #[test]
 #[ignore = "starts an isolated real T3 server"]
@@ -369,8 +408,8 @@ fn lists_finished_mcp_threads_that_already_existed() {
     tui.see("├ ").see("└ ✓ partida 1");
     tui.keys("h").see("▸ sandbox (7)").gone("partida 1");
     // T3 puts a note before messages sent through its tools, so the echo starts with that.
-    tui.keys("ll\r").see("┌ partida 7 ─").see("eco: [T3 Code");
-    tui.keys("\x08").keys("G\r").see("┌ partida 1 ─");
+    tui.keys("ll\r").see("╭ partida 7 ─").see("eco: [T3 Code");
+    tui.keys("\x08").keys("G\r").see("╭ partida 1 ─");
     // Once read, nothing outranks its being settled.
     tui.see("encerrada");
     tui.keys("q");
@@ -469,8 +508,8 @@ fn stty_size(tui: &Tui) -> String {
         .iter()
         .rposition(|line| line.contains("terminal ─"))
         .expect("terminal pane");
-    let bottom = lines.iter().rposition(|line| line.contains('┘')).unwrap();
-    let border = lines[top].rsplit('┌').next().unwrap();
+    let bottom = lines.iter().rposition(|line| line.contains('╯')).unwrap();
+    let border = lines[top].rsplit('╭').next().unwrap();
     format!("{} {}", bottom - top - 1, border.chars().count() - 1)
 }
 

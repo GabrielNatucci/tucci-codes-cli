@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::app::{App, Effect, Event};
 use crate::auth::{Local, Session};
 use crate::rpc::{RpcClient, RpcError, Unauthorized};
+use crate::theme::Theme;
 use crate::ui;
 
 const RETRY: Duration = Duration::from_secs(2);
@@ -74,6 +75,11 @@ async fn with_session(
     let mut server = Server::new(link, events, runtime_mode.clone());
     let mut app = App::new();
     app.runtime_mode = runtime_mode;
+    let variable = |name| std::env::var(name).ok();
+    app.theme = Theme::detect(
+        variable("COLORTERM").as_deref(),
+        variable("TERM").as_deref(),
+    );
 
     // Installs a panic hook that restores the screen too.
     let mut terminal = ratatui::try_init()?;

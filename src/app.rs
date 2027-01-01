@@ -14,6 +14,7 @@ use crate::sanitize::clean_line;
 use crate::shell::{Row, ShellStore};
 use crate::status::Connection;
 use crate::term::{TermPane, TermStatus};
+use crate::theme::Theme;
 use crate::thread::ThreadView;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +117,7 @@ pub struct App {
     pub focus: Focus,
     pub mode: Mode,
     pub notice: Option<String>,
+    pub theme: Theme,
     pub connection: Connection,
     pub shell: ShellStore,
     pub selected: Option<String>,
@@ -159,6 +161,7 @@ impl App {
             focus: Focus::Sidebar,
             mode: Mode::Normal,
             notice: None,
+            theme: Theme::TRUE_COLOR,
             connection: Connection::Connecting,
             shell: ShellStore::default(),
             selected: None,

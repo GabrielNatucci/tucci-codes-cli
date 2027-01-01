@@ -3,7 +3,8 @@
 
 It sits behind a real, isolated T3 server so approvals, questions, streaming and
 failures can be exercised deterministically without calling any model.
-The prompt picks the script: "aprovar", "perguntar", "lento", "falhar", "escape";
+The prompt picks the script: "aprovar", "perguntar", "lento", "falhar", "escape",
+"formatar";
 anything else is echoed back.
 """
 import json
@@ -15,6 +16,39 @@ import uuid
 if "--version" in sys.argv:
     print("codex-cli 0.180.0")
     sys.exit(0)
+
+MARKDOWN = """# Resumo da *mudança*
+
+O **renderizador** agora entende `CommonMark` e [a documentação](https://example.com/um/caminho/bem/longo?com=parametros), além de texto ~~velho~~ novo.
+
+## Passos
+
+1. Ler o arquivo
+2. Mudar o código
+   - item aninhado com uma frase comprida o bastante para passar da largura do painel
+     - mais fundo
+- [x] testes
+- [ ] revisão
+
+> Citação com **ênfase**
+> em duas linhas
+
+> [!WARNING]
+> Isto apaga dados.
+
+```rust
+fn main() {
+    println!("olá, 世界");
+}
+```
+
+| Arquivo | Linhas | Nota |
+| :-- | --: | :-: |
+| `ui.rs` | 601 | 🦀 ok |
+| `markdown.rs` | 42 | novo |
+
+Entidade &#27;]0;SEQUESTRADO&#7; inofensiva. <b>html</b>
+"""
 
 write_lock = threading.Lock()
 pending = {}
@@ -109,6 +143,8 @@ def run_turn(ids, prompt):
         status, error = "failed", {"message": "falha roteirizada"}
     elif "escape" in prompt:
         say(ids, "antes\x1b]0;SEQUESTRADO\x07\x1b[2J\x1b[31mdepois\x9b5n fim")
+    elif "formatar" in prompt:
+        say(ids, MARKDOWN)
     else:
         say(ids, f"eco: {prompt}", pace=0.02)
     if ids["turnId"] in interrupted:

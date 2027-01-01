@@ -1,4 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::buffer::{Buffer, Cell};
+use ratatui::style::Color;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use tucci::app::{App, Effect, Event, Focus, Mode};
@@ -101,16 +103,22 @@ impl Driver {
         let request = json!({"id": id, "kind": "command", "status": "pending", "responseCapability": {"type": "live"}});
         self.thread("b", vec![item], vec![request], "waiting")
     }
-    fn screen(&mut self) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    fn buffer(&mut self, width: u16) -> Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
         terminal
             .draw(|frame| ui::draw(frame, &mut self.app))
             .unwrap();
         self.effects.extend(self.app.take_layout_effects());
-        let buffer = terminal.backend().buffer().clone();
+        terminal.backend().buffer().clone()
+    }
+    fn screen(&mut self) -> String {
+        self.screen_of(100)
+    }
+    fn screen_of(&mut self, width: u16) -> String {
+        let buffer = self.buffer(width);
         let rows = buffer
             .content
-            .chunks(100)
+            .chunks(width.into())
             .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>());
         rows.collect::<Vec<_>>().join("\n")
     }
@@ -578,6 +586,197 @@ fn draws_statuses_messages_and_no_control_characters() {
     d.typed("G");
     assert!(d.screen().contains("final"));
     assert!(!screen.chars().any(|c| c.is_control() && c != '\n'));
+}
+
+fn item(id: &str, ordinal: u32, kind: &str, patch: Value) -> Value {
+    let mut base =
+        json!({"id": id, "type": kind, "ordinal": ordinal, "runId": "r1", "status": "completed"});
+    for (key, value) in patch.as_object().unwrap() {
+        base[key] = value.clone();
+    }
+    base
+}
+/// The cell where a text starts.
+fn cell(buffer: &Buffer, text: &str) -> Cell {
+    for row in buffer.content.chunks(buffer.area.width.into()) {
+        for at in 0..row.len() {
+            let rest: String = row[at..].iter().map(|cell| cell.symbol()).collect();
+            if rest.starts_with(text) {
+                return row[at].clone();
+            }
+        }
+    }
+    panic!("{text:?} is not on the screen");
+}
+
+#[test]
+fn a_chat_reads_as_roles_with_formatted_text() {
+    let mut d = Driver::new();
+    d.open_b();
+    let items = vec![
+        item("u", 1, "user_message", json!({"text": "faça\n**isto**"})),
+        item("a", 2, "assistant_message", json!({"text": "Vou *ver*."})),
+        item(
+            "c",
+            3,
+            "command_execution",
+            json!({"input": "ls **", "exitCode": 0}),
+        ),
+        item(
+            "d",
+            4,
+            "command_execution",
+            json!({"input": "pwd", "exitCode": 0}),
+        ),
+        item(
+            "t",
+            5,
+            "todo_list",
+            json!({"steps": [{"status": "completed", "text": "um"}, {"status": "running", "text": "dois"}, {"text": "três"}]}),
+        ),
+        item(
+            "b",
+            6,
+            "assistant_message",
+            json!({"text": "| Coluna A | Coluna B |\n|-|-|\n| valor | [guia](https://example.com/longo) |\n\nFim **quase", "streaming": true}),
+        ),
+    ];
+    d.thread("b", items, vec![], "running");
+    let screen = d.screen();
+    let column = |line: &str| {
+        let line = line.split("││").nth(1).unwrap_or_default();
+        line.trim_end_matches('│').trim().to_string()
+    };
+    let chat: Vec<_> = screen.lines().skip(1).map(column).collect();
+    let expected = [
+        "▌ você",
+        "▌ faça",
+        "▌ isto",
+        "",
+        "◆ agente",
+        "Vou ver.",
+        "",
+        "┊ $ ls **",
+        "┊ $ pwd",
+        "",
+        "▌ plano",
+        "▌ ✓ um",
+        "▌ ● dois",
+        "▌ ○ três",
+        "",
+        "◆ agente",
+        "Coluna A │ Coluna B",
+        "─────────┼─────────",
+        "valor    │ guia",
+        "",
+        "Fim quase▍",
+    ];
+    assert_eq!(chat[..expected.len()], expected, "{screen}");
+    let buffer = d.buffer(100);
+    let theme = d.app.theme;
+    assert_eq!(cell(&buffer, "faça").bg, theme.bg_raised);
+    assert_eq!(cell(&buffer, "Vou").bg, theme.bg);
+    let narrow = d.screen_of(34);
+    assert!(
+        narrow.contains("Coluna B: guia") && !narrow.contains("─┼─"),
+        "{narrow}"
+    );
+}
+
+#[test]
+fn a_hidden_status_leaves_its_room_to_the_chat_title() {
+    let mut d = Driver::new();
+    d.open_b();
+    let request = json!({"id": "q", "kind": "command", "createdAt": "2026-01-01T10:00:00.000Z"});
+    d.on(updated(thread(
+        "b",
+        2,
+        json!({"title": "um título comprido", "latestRunId": "r", "status": "running", "pendingRuntimeRequest": request}),
+    )));
+    let title = |screen: String| {
+        let top = screen.lines().next().unwrap();
+        top.rsplit_once('╭').unwrap().1.to_string()
+    };
+    let narrow = title(d.screen_of(48));
+    assert!(narrow.starts_with(" um título comprido ─"), "{narrow}");
+    assert!(!narrow.contains("aprovação"), "{narrow}");
+    // With room for both, the title still makes way for the status.
+    let wide = title(d.screen_of(70));
+    assert!(wide.starts_with(" um título com… ─"), "{wide}");
+    assert!(wide.contains(" aprovação pendente "), "{wide}");
+}
+
+#[test]
+fn approvals_are_never_formatted() {
+    let mut d = Driver::new();
+    d.open_b();
+    let prompt = "rm `x` [a](b) **c** &#27;";
+    let item = item(
+        "i",
+        2,
+        "approval_request",
+        json!({"status": "waiting", "requestId": "q", "requestKind": "command", "prompt": prompt}),
+    );
+    let request = json!({"id": "q", "kind": "command", "status": "pending", "responseCapability": {"type": "live"}});
+    d.thread("b", vec![item], vec![request], "waiting");
+    let screen = d.screen();
+    assert_eq!(screen.matches(prompt).count(), 2, "{screen}");
+}
+
+#[test]
+fn focus_mode_and_selection_are_visible() {
+    let mut d = Driver::new();
+    let theme = d.app.theme;
+    let buffer = d.buffer(100);
+    assert_eq!(buffer[(0, 0)].fg, theme.blue);
+    assert_eq!(cell(&buffer, "▌▾ projeto p1").bg, theme.bg_selected);
+    d.open_b();
+    let buffer = d.buffer(100);
+    assert_eq!(buffer[(0, 0)].fg, theme.line);
+    assert_eq!(cell(&buffer, "╭ conversa b").fg, theme.blue);
+    assert_eq!(cell(&buffer, "▌├ · conversa b").bg, theme.bg_raised);
+    d.typed("i");
+    let buffer = d.buffer(100);
+    assert_eq!(cell(&buffer, "╭ mensagem").fg, theme.green);
+    assert_eq!(cell(&buffer, "INSERÇÃO  mensagem").bg, theme.green);
+    d.on(Event::Disconnected("queda".into()));
+    let screen = d.screen();
+    assert!(
+        screen.contains(" reconectando… ") && screen.contains("sem conexão: queda"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn scrolling_back_says_how_much_is_below() {
+    let mut d = Driver::new();
+    d.open_b();
+    let text = vec!["linha"; 60].join("\n\n");
+    let items = vec![item("a", 1, "assistant_message", json!({"text": text}))];
+    d.thread("b", items, vec![], "completed");
+    assert!(!d.screen().contains('↓'));
+    d.typed("kkk");
+    assert!(d.screen().contains("↓ 3 linha(s) · G"));
+    d.typed("G");
+    assert!(!d.screen().contains('↓'));
+}
+
+#[test]
+fn the_shell_keeps_the_users_own_colors() {
+    let mut d = Driver::new();
+    with_terminal(&mut d);
+    d.on(Event::Term {
+        thread: "b".into(),
+        update: json!({"type": "output", "data": "normal \u{1b}[31;44mcores\u{1b}[38;2;1;2;3mrgb"}),
+    });
+    let buffer = d.buffer(100);
+    let colors = |text| {
+        let cell = cell(&buffer, text);
+        (cell.fg, cell.bg)
+    };
+    assert_eq!(colors("normal"), (Color::Reset, Color::Reset));
+    assert_eq!(colors("cores"), (Color::Indexed(1), Color::Indexed(4)));
+    assert_eq!(colors("rgb"), (Color::Rgb(1, 2, 3), Color::Indexed(4)));
 }
 
 #[test]

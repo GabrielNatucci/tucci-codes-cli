@@ -64,6 +64,22 @@ O modo atual aparece no canto inferior esquerdo.
 
 Se o seu terminal ou tmux já usa `Ctrl+h/j/k/l`, a tecla não chega ao `tucci`. Em terminais antigos, `Ctrl+h` pode ser igual a Backspace.
 
+## Aparência
+
+As cores são as do Tokyo Night (variante *night*). Com `COLORTERM=truecolor` ou `24bit` elas saem em 24 bits; sem isso, nas mais próximas da paleta de 256 cores. Se as cores parecerem aproximadas por SSH ou no tmux, exporte `COLORTERM=truecolor`. Com `NO_COLOR`, seleção, papéis e estados continuam marcados por símbolos. O painel do terminal mantém as cores do seu próprio terminal.
+
+A borda do painel em foco é azul no NORMAL e verde na INSERÇÃO, e o rodapé mostra o modo, o painel e as teclas que valem ali. O status da conversa aberta fica no canto do título, e a borda de baixo avisa quando há texto abaixo do que está na tela.
+
+As mensagens são desenhadas como Markdown (CommonMark e GFM):
+
+- títulos, negrito, itálico, riscado, código, listas aninhadas, tarefas, citações e avisos (`[!NOTE]`);
+- blocos de código com a linguagem na moldura, sem realce de sintaxe. `┆` marca a continuação de uma linha que não coube;
+- tabelas alinhadas. Quando não cabem lado a lado, cada linha vira uma lista `coluna: valor`;
+- links só com o texto, **sem o destino** (veja-o no T3). Endereços escritos por extenso aparecem inteiros;
+- HTML aparece como foi escrito, exceto `<br>`, que quebra a linha.
+
+Nas suas mensagens, cada quebra de linha é mantida, como no T3. Enquanto uma resposta chega, a marcação ainda aberta é fechada só na tela, para não piscar. Comandos e pedidos de aprovação nunca são formatados: aparecem exatamente como são.
+
 ## Status das conversas
 
 A ordem de prioridade é a da barra lateral do T3. Vale o primeiro que se aplica:
@@ -92,7 +108,7 @@ Pedidos de subagentes aparecem na conversa principal. Um projeto recolhido mostr
 
 - O token só é enviado por `http` a endereços de loopback. Outros são recusados.
 - Nenhuma aprovação é automática. O texto a aprovar mostra caracteres invisíveis como `<U+XXXX>`.
-- Sequências de controle em títulos, mensagens e pedidos são removidas antes de desenhar. A saída do shell passa por um emulador, então não altera título, área de transferência ou tela do seu terminal.
+- Sequências de controle em títulos, mensagens e pedidos são removidas antes de desenhar, e de novo depois de interpretar o Markdown, que poderia recriá-las com entidades como `&#27;`. Links não geram sequências OSC 8. A saída do shell passa por um emulador, então não altera título, área de transferência ou tela do seu terminal.
 - Com `SIGTERM`, `SIGHUP` ou `SIGINT` o `tucci` também restaura a tela, fecha seus shells e revoga o token. Com `SIGKILL` isso não acontece: o token vale até expirar. Para revogar antes, use `t3 auth session list` e `t3 auth session revoke <id>`.
 
 ## Limites
@@ -129,3 +145,11 @@ Use `TUCCI_T3_BIN=/caminho/do/t3` para testar outro executável.
 ## Créditos
 
 As regras de status e de organização da lista foram portadas do T3 Code (MIT, © 2026 T3 Tools Inc.).
+
+A aparência se inspira em projetos de código aberto. Da paleta vieram os valores das cores; dos outros, só ideias, sem código copiado:
+
+- [folke/tokyonight.nvim](https://github.com/folke/tokyonight.nvim) (Apache-2.0): a paleta *night* e as cores de títulos, código e listas.
+- [Glow](https://github.com/charmbracelet/glow) e [Glamour](https://github.com/charmbracelet/glamour) (MIT, © Charmbracelet, Inc): a leitura de Markdown no terminal e o estilo `tokyo-night`.
+- [OpenCode](https://github.com/sst/opencode) (MIT, © 2025 opencode): a mensagem do usuário em um bloco com barra colorida e a resposta solta.
+
+O Markdown é interpretado pelo [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) (MIT).
