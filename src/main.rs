@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
 use tucci::auth::{Local, default_base_dir};
+use tucci::icons::Icons;
 use tucci::runtime::{Options, run};
 
 /// Cliente de terminal não oficial para o T3 Code.
@@ -19,6 +20,15 @@ struct Args {
     /// Permissões das conversas criadas aqui
     #[arg(long, value_enum, default_value = "approval-required")]
     runtime_mode: RuntimeMode,
+    /// Símbolos da interface
+    #[arg(
+        long,
+        value_name = "CONJUNTO",
+        value_enum,
+        env = "TUCCI_ICONS",
+        default_value_t
+    )]
+    icons: Icons,
 }
 
 /// T3's own names. Nothing above `approval-required` is ever chosen for the user.
@@ -54,6 +64,7 @@ async fn main() -> ExitCode {
             .ok()
             .filter(|token| !token.is_empty()),
         runtime_mode: mode.get_name().into(),
+        icons: args.icons,
     };
     match run(options).await {
         Ok(()) => ExitCode::SUCCESS,

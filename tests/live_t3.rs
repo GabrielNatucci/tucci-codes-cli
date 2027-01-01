@@ -162,6 +162,9 @@ struct Tui {
 
 impl Tui {
     fn start(server: &Server) -> Self {
+        Self::start_with(server, &[])
+    }
+    fn start_with(server: &Server, arguments: &[&str]) -> Self {
         let size = PtySize {
             rows: 40,
             cols: 120,
@@ -174,6 +177,7 @@ impl Tui {
         command.arg(server.path("base"));
         command.arg("--t3-bin");
         command.arg(&server.t3);
+        command.args(arguments);
         command.env_clear();
         for (key, value) in server.environment() {
             command.env(key, value);
@@ -352,8 +356,8 @@ fn formats_markdown_in_the_users_terminal() {
     tui.keys("\x0b").keys("g").see("Resumo da mudança");
     let screen = tui.contents();
     for wanted in [
-        "▌ você",
-        "◆ agente",
+        "▌ \u{f007} você",
+        "\u{eb08} agente",
         "CommonMark e a documentação, além de texto",
         "2. Mudar o código",
         "   ◦ item aninhado",
@@ -405,8 +409,8 @@ fn lists_finished_mcp_threads_that_already_existed() {
     for n in 1..=7 {
         tui.see(&format!("partida {n}"));
     }
-    tui.see("├ ").see("└ ✓ partida 1");
-    tui.keys("h").see("▸ sandbox (7)").gone("partida 1");
+    tui.see("├ ").see("└ \u{f058} partida 1");
+    tui.keys("h").see("\u{f07b} sandbox (7)").gone("partida 1");
     // T3 puts a note before messages sent through its tools, so the echo starts with that.
     tui.keys("ll\r").see("╭ partida 7 ─").see("eco: [T3 Code");
     tui.keys("\x08").keys("G\r").see("╭ partida 1 ─");
@@ -446,6 +450,7 @@ fn terminal_keys_lifecycle_and_clean_exit() {
         .keys("\x04")
         .keys("echo fim-$?\r")
         .see("fim-0");
+    tui.see("╭ \u{f120} terminal ─");
     let size = stty_size(&tui);
     tui.keys("stty size\r").see(&size);
     tui.keys("printf '\\033]0;SEQUESTRADO\\007'\r");
@@ -498,6 +503,32 @@ fn terminal_keys_lifecycle_and_clean_exit() {
         !raw.contains("\x1b]0;"),
         "terminal output set the outer title"
     );
+}
+
+#[test]
+#[ignore = "starts an isolated real T3 server"]
+fn works_without_a_nerd_font() {
+    let server = Server::start("unicode");
+    let mut tui = Tui::start_with(&server, &["--icons", "unicode"]);
+    tui.see("▾ sandbox")
+        .keys("n")
+        .see("╭ nova conversa em sandbox")
+        .keys("olá\r")
+        .see("▌ você")
+        .see("◆ agente")
+        .see("eco: olá")
+        .keys("\x1b\x14")
+        .see("╭ terminal ─")
+        .see("$ ");
+    let private = |c: char| ('\u{e000}'..='\u{f8ff}').contains(&c);
+    let screen = tui.contents();
+    assert!(!screen.contains(private), "{screen}");
+    // A prompt with its own icons is the user's business.
+    tui.keys("printf '\\ue0b0 prompt\\n'\r")
+        .see("\u{e0b0} prompt");
+    tui.keys("\x1d").see("NORMAL").keys("q");
+    assert!(tui.exit().success());
+    tui.restored();
 }
 
 /// The size the shell should see: the inside of the pane, read off the drawn border.

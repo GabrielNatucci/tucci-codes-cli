@@ -8,6 +8,7 @@ O `tucci` é só uma interface: conversas, agentes e terminais são os do servid
 
 - Linux (testado) ou outro Unix. Windows não funciona.
 - Rust 1.88 ou mais novo, para compilar.
+- A fonte **JetBrainsMono Nerd Font Mono** selecionada no seu terminal, para os ícones. Veja [Fonte e ícones](#fonte-e-ícones). Sem ela, use `--icons unicode`.
 - O `t3` oficial no `PATH`. Testado com `v0.1.18` e `v0.1.19-nightly.20261231.7085`; o protocolo é interno do T3 e pode mudar em outras versões.
 - Um servidor T3 rodando nesta máquina, com ao menos um projeto e um provedor configurado.
 
@@ -33,9 +34,68 @@ Para instalar em `~/.cargo/bin`: `cargo install --locked --path .`
 | `--base-dir PASTA` | Pasta de dados do T3. Padrão: `$T3CODE_HOME` ou `~/.t3`. |
 | `--t3-bin ARQUIVO` | Executável `t3` a usar. Padrão: `t3` do `PATH`. |
 | `--runtime-mode MODO` | Permissões das conversas **criadas aqui**: `approval-required` (padrão), `auto-accept-edits`, `auto` ou `full-access`. |
+| `--icons CONJUNTO` | `nerd` (padrão), com a fonte acima, ou `unicode`, para qualquer fonte. Também em `TUCCI_ICONS`; a opção tem prioridade. |
 | `TUCCI_T3_TOKEN` (ambiente) | Usa este token em vez de emitir um. Ele não é renovado nem revogado pelo `tucci`. |
 
 O padrão do próprio T3 é `full-access`; aqui é `approval-required`, para que nada seja liberado sem você pedir. Conversas que já existem mantêm o modo delas, mostrado no título da caixa de mensagem.
+
+## Fonte e ícones
+
+Os ícones padrão são caracteres de uso privado que só existem em fontes corrigidas pelo projeto [Nerd Fonts](https://www.nerdfonts.com) (versão 3 ou mais nova). A fonte necessária é a **JetBrainsMono Nerd Font Mono**:
+
+- a JetBrains Mono comum **não** tem os ícones;
+- o final **Mono** importa: nessa variante cada ícone ocupa uma célula. Em "JetBrainsMono Nerd Font", sem o final, os ícones são maiores e podem invadir a célula ao lado;
+- Hack é outro tipo de letra. A "Hack Nerd Font" é um download separado e não é a fonte pedida aqui.
+
+### Instalar no Linux
+
+Precisa de `curl`, `tar`, `xz` e `fontconfig`. Instala só para o seu usuário:
+
+```sh
+pasta="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/JetBrainsMonoNerdFont"
+mkdir -p "$pasta"
+curl -fL https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.tar.xz |
+  tar -xJ -C "$pasta"
+fc-cache -f "$pasta"
+
+# Deve listar "JetBrainsMono Nerd Font Mono":
+fc-list : family | grep "JetBrainsMono Nerd Font Mono"
+```
+
+No Arch Linux, o pacote `ttf-jetbrains-mono-nerd` faz o mesmo.
+
+### Selecionar no terminal
+
+Instalar não basta: escolha a fonte no perfil do terminal e abra uma janela nova. Em alguns programas ela aparece com o nome curto, `JetBrainsMono NFM`.
+
+| Terminal | Onde |
+| --- | --- |
+| GNOME Terminal | Preferências → perfil → Texto → Fonte personalizada |
+| Konsole | Editar perfil atual → Aparência → Fonte |
+| Alacritty (`alacritty.toml`) | `[font]` e, abaixo, `normal = { family = "JetBrainsMono Nerd Font Mono" }` |
+| kitty (`kitty.conf`) | `font_family JetBrainsMono Nerd Font Mono` |
+| Ghostty (`config`) | `font-family = JetBrainsMono Nerd Font Mono` |
+| VS Code (`settings.json`) | `"terminal.integrated.fontFamily": "JetBrainsMono Nerd Font Mono"` |
+
+**Por SSH**, quem desenha as letras é o terminal da máquina em que você está. Instale e selecione a fonte **nela**, não no servidor onde o `tucci` roda. O mesmo vale para tmux e contêineres.
+
+Para conferir, este comando deve mostrar uma pasta, um balão e um robô:
+
+```sh
+printf '\357\201\273  \357\203\245  \356\254\210\n'
+```
+
+### Sem Nerd Font
+
+Se aparecerem quadrados ou espaços vazios, ou se não puder trocar a fonte (como no console do Linux, sem interface gráfica), use os símbolos comuns:
+
+```sh
+tucci --icons unicode
+# ou sempre, no ~/.bashrc ou equivalente da máquina onde o tucci roda:
+export TUCCI_ICONS=unicode
+```
+
+O `tucci` não tem como descobrir a fonte do seu terminal, então a troca não é automática. Os dois conjuntos mostram os mesmos textos, e nenhum ícone diz algo que não esteja também escrito, exceto o alfinete (`^` sem Nerd Font) das conversas fixadas e a pasta aberta ou fechada (`▾` e `▸`) dos projetos. O que o shell desenha no painel do terminal não muda com esta opção.
 
 ## Teclas
 
@@ -66,7 +126,7 @@ Se o seu terminal ou tmux já usa `Ctrl+h/j/k/l`, a tecla não chega ao `tucci`.
 
 ## Aparência
 
-As cores são as do Tokyo Night (variante *night*). Com `COLORTERM=truecolor` ou `24bit` elas saem em 24 bits; sem isso, nas mais próximas da paleta de 256 cores. Se as cores parecerem aproximadas por SSH ou no tmux, exporte `COLORTERM=truecolor`. Com `NO_COLOR`, seleção, papéis e estados continuam marcados por símbolos. O painel do terminal mantém as cores do seu próprio terminal.
+Os ícones marcam projetos, conversas, estados, quem fala e cada painel; veja [Fonte e ícones](#fonte-e-ícones). As cores são as do Tokyo Night (variante *night*). Com `COLORTERM=truecolor` ou `24bit` elas saem em 24 bits; sem isso, nas mais próximas da paleta de 256 cores. Se as cores parecerem aproximadas por SSH ou no tmux, exporte `COLORTERM=truecolor`. Com `NO_COLOR`, seleção, papéis e estados continuam marcados por símbolos. O painel do terminal mantém as cores do seu próprio terminal.
 
 A borda do painel em foco é azul no NORMAL e verde na INSERÇÃO, e o rodapé mostra o modo, o painel e as teclas que valem ali. O status da conversa aberta fica no canto do título, e a borda de baixo avisa quando há texto abaixo do que está na tela.
 
@@ -151,5 +211,7 @@ A aparência se inspira em projetos de código aberto. Da paleta vieram os valor
 - [folke/tokyonight.nvim](https://github.com/folke/tokyonight.nvim) (Apache-2.0): a paleta *night* e as cores de títulos, código e listas.
 - [Glow](https://github.com/charmbracelet/glow) e [Glamour](https://github.com/charmbracelet/glamour) (MIT, © Charmbracelet, Inc): a leitura de Markdown no terminal e o estilo `tokyo-night`.
 - [OpenCode](https://github.com/sst/opencode) (MIT, © 2025 opencode): a mensagem do usuário em um bloco com barra colorida e a resposta solta.
+
+Os códigos dos ícones são os do [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) (MIT), que reúne o Font Awesome e os Codicons. Nenhuma fonte é distribuída com o `tucci`.
 
 O Markdown é interpretado pelo [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) (MIT).

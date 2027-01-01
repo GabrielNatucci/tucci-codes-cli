@@ -4,6 +4,7 @@ use ratatui::style::Color;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use tucci::app::{App, Effect, Event, Focus, Mode};
+use tucci::icons::Icons;
 use tucci::ui;
 
 struct Driver {
@@ -169,11 +170,11 @@ fn chats_are_drawn_as_children_of_their_project() {
     )));
     let screen = d.screen();
     for wanted in [
-        "▾ projeto p1",
-        "├ · conversa b",
-        "└ · conversa a",
+        "\u{f07c} projeto p1",
+        "├ \u{f0e5} conversa b",
+        "└ \u{f0e5} conversa a",
         "encerrada",
-        "▾ projeto p2",
+        "\u{f07c} projeto p2",
     ] {
         assert!(screen.contains(wanted), "missing {wanted}:\n{screen}");
     }
@@ -188,7 +189,7 @@ fn h_and_l_walk_the_tree_without_leaving_the_sidebar() {
     d.typed("h");
     let screen = d.screen();
     assert!(
-        screen.contains("▸ projeto p1 (2)") && !screen.contains("conversa a"),
+        screen.contains("\u{f07b} projeto p1 (2)") && !screen.contains("conversa a"),
         "{screen}"
     );
     d.typed("j");
@@ -221,7 +222,7 @@ fn a_collapsed_project_still_shows_what_needs_attention() {
     )));
     let screen = d.screen();
     assert!(
-        screen.contains("▸ projeto p1 (2)") && screen.contains("aprovação pendente"),
+        screen.contains("\u{f07b} projeto p1 (2)") && screen.contains("aprovação pendente"),
         "{screen}"
     );
     assert_eq!(d.app.selected.as_deref(), Some("p1"));
@@ -649,22 +650,22 @@ fn a_chat_reads_as_roles_with_formatted_text() {
     };
     let chat: Vec<_> = screen.lines().skip(1).map(column).collect();
     let expected = [
-        "▌ você",
+        "▌ \u{f007} você",
         "▌ faça",
         "▌ isto",
         "",
-        "◆ agente",
+        "\u{eb08} agente",
         "Vou ver.",
         "",
         "┊ $ ls **",
         "┊ $ pwd",
         "",
-        "▌ plano",
+        "▌ \u{f0ae} plano",
         "▌ ✓ um",
         "▌ ● dois",
         "▌ ○ três",
         "",
-        "◆ agente",
+        "\u{eb08} agente",
         "Coluna A │ Coluna B",
         "─────────┼─────────",
         "valor    │ guia",
@@ -729,20 +730,20 @@ fn focus_mode_and_selection_are_visible() {
     let theme = d.app.theme;
     let buffer = d.buffer(100);
     assert_eq!(buffer[(0, 0)].fg, theme.blue);
-    assert_eq!(cell(&buffer, "▌▾ projeto p1").bg, theme.bg_selected);
+    assert_eq!(cell(&buffer, "▌\u{f07c} projeto p1").bg, theme.bg_selected);
     d.open_b();
     let buffer = d.buffer(100);
     assert_eq!(buffer[(0, 0)].fg, theme.line);
     assert_eq!(cell(&buffer, "╭ conversa b").fg, theme.blue);
-    assert_eq!(cell(&buffer, "▌├ · conversa b").bg, theme.bg_raised);
+    assert_eq!(cell(&buffer, "▌├ \u{f0e5} conversa b").bg, theme.bg_raised);
     d.typed("i");
     let buffer = d.buffer(100);
-    assert_eq!(cell(&buffer, "╭ mensagem").fg, theme.green);
-    assert_eq!(cell(&buffer, "INSERÇÃO  mensagem").bg, theme.green);
+    assert_eq!(cell(&buffer, "╭ \u{f040} mensagem").fg, theme.green);
+    assert_eq!(cell(&buffer, "INSERÇÃO  \u{f040} mensagem").bg, theme.green);
     d.on(Event::Disconnected("queda".into()));
     let screen = d.screen();
     assert!(
-        screen.contains(" reconectando… ") && screen.contains("sem conexão: queda"),
+        screen.contains(" \u{f127} reconectando… ") && screen.contains("sem conexão: queda"),
         "{screen}"
     );
 }
@@ -777,6 +778,130 @@ fn the_shell_keeps_the_users_own_colors() {
     assert_eq!(colors("normal"), (Color::Reset, Color::Reset));
     assert_eq!(colors("cores"), (Color::Indexed(1), Color::Indexed(4)));
     assert_eq!(colors("rgb"), (Color::Rgb(1, 2, 3), Color::Indexed(4)));
+}
+
+fn is_private(c: char) -> bool {
+    matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}')
+}
+
+/// A pinned chat with a request and a plan and a lost connection, with the terminal and without.
+fn busy(icons: Icons) -> String {
+    let mut d = Driver::new();
+    d.app.icons = icons;
+    d.on(updated(thread(
+        "a",
+        1,
+        json!({"pinnedAt": "2026-01-01T10:00:00.000Z", "title": "fixada"}),
+    )));
+    d.typed("j").press(KeyCode::Enter);
+    assert_eq!(d.app.open_thread(), Some("a"), "pinned chats come first");
+    let request = json!({"id": "q", "kind": "command", "status": "pending", "responseCapability": {"type": "live"}});
+    let steps = json!({"steps": [{"status": "completed", "text": "um"}]});
+    let items = vec![
+        item("u", 1, "user_message", json!({"text": "faça"})),
+        item("m", 2, "assistant_message", json!({"text": "Feito."})),
+        item("t", 3, "todo_list", steps),
+        item(
+            "i",
+            4,
+            "approval_request",
+            json!({"status": "waiting", "requestId": "q", "requestKind": "command", "prompt": "touch x"}),
+        ),
+    ];
+    d.thread("a", items, vec![request], "waiting");
+    d.ctrl('t').ctrl('5').ctrl('h');
+    d.on(Event::Disconnected("queda".into()));
+    let with_terminal = d.screen();
+    d.ctrl('t');
+    with_terminal + "\n" + &d.screen()
+}
+
+#[test]
+fn without_a_nerd_font_only_common_symbols_are_drawn() {
+    let (nerd, plain) = (busy(Icons::Nerd), busy(Icons::Unicode));
+    assert!(!plain.chars().any(is_private), "{plain}");
+    for wanted in [
+        "▾ projeto p1",
+        "· ^fixada",
+        "▌ você",
+        "◆ agente",
+        "! aprovação pendente",
+        "╭ conversas ─",
+        "╭ mensagem ",
+        "╭ terminal ",
+        " reconectando… ",
+    ] {
+        assert!(plain.contains(wanted), "missing {wanted}:\n{plain}");
+    }
+    for wanted in [
+        "\u{f0e5} \u{f08d} fixada",
+        "\u{eb08} agente",
+        "\u{f071} aprovação pendente",
+        "╭ \u{f086} conversas ─",
+        "╭ \u{f040} mensagem ",
+        "╭ \u{f120} terminal ",
+        " \u{f127} reconectando… ",
+    ] {
+        assert!(nerd.contains(wanted), "missing {wanted}:\n{nerd}");
+    }
+    // Words never depend on the font: both sets say the same things, in the same rows. Only
+    // the footer may leave out a key that no longer fits.
+    let words = |screen: &str| -> Vec<String> {
+        let letters = |line: &str| line.chars().filter(|c| c.is_alphanumeric()).collect();
+        let panes = screen
+            .lines()
+            .filter(|line| line.starts_with(['╭', '│', '╰']));
+        panes.map(letters).collect()
+    };
+    assert_eq!(words(&nerd), words(&plain), "{nerd}\n{plain}");
+}
+
+#[test]
+fn icons_do_not_move_the_borders_or_the_titles_in_the_tree() {
+    let column = |screen: &str, text: &str| {
+        let found = screen.lines().find_map(|line| line.split_once(text));
+        found.expect("on the screen").0.chars().count()
+    };
+    let [nerd, plain] = [Icons::Nerd, Icons::Unicode].map(|icons| {
+        let mut d = Driver::new();
+        d.app.icons = icons;
+        d.screen()
+    });
+    for text in ["projeto p1", "conversa b", "conversa a", "projeto p2"] {
+        assert_eq!(column(&nerd, text), column(&plain, text), "{nerd}");
+    }
+    for screen in [&nerd, &plain] {
+        for line in screen.lines().take(29) {
+            assert_eq!(line.chars().count(), 100, "{screen}");
+            assert!(line.ends_with(['│', '╮', '╯']), "{screen}");
+        }
+    }
+}
+
+#[test]
+fn the_footer_still_tells_how_to_write_in_80_columns() {
+    let mut d = Driver::new();
+    for _ in 0..2 {
+        let screen = d.screen_of(80);
+        let footer = screen.lines().last().unwrap();
+        assert!(footer.contains("i escreve"), "{footer}");
+        d.open_b();
+    }
+}
+
+#[test]
+fn the_icon_set_does_not_touch_what_the_shell_draws() {
+    for icons in [Icons::Nerd, Icons::Unicode] {
+        let mut d = Driver::new();
+        d.app.icons = icons;
+        with_terminal(&mut d);
+        d.on(Event::Term {
+            thread: "b".into(),
+            update: json!({"type": "output", "data": "\u{e0b0} \u{f0a9e} main ▸ x"}),
+        });
+        let screen = d.screen();
+        assert!(screen.contains("$ \u{e0b0} \u{f0a9e} main ▸ x"), "{screen}");
+    }
 }
 
 #[test]

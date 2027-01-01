@@ -7,6 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::text::Line;
 use serde_json::{Value, json};
 
+use crate::icons::Icons;
 use crate::input::Input;
 use crate::keys;
 use crate::request::{Draft, Interaction, Kind};
@@ -118,6 +119,7 @@ pub struct App {
     pub mode: Mode,
     pub notice: Option<String>,
     pub theme: Theme,
+    pub icons: Icons,
     pub connection: Connection,
     pub shell: ShellStore,
     pub selected: Option<String>,
@@ -162,6 +164,7 @@ impl App {
             mode: Mode::Normal,
             notice: None,
             theme: Theme::TRUE_COLOR,
+            icons: Icons::default(),
             connection: Connection::Connecting,
             shell: ShellStore::default(),
             selected: None,

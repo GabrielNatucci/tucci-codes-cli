@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Effect, Event};
 use crate::auth::{Local, Session};
+use crate::icons::Icons;
 use crate::rpc::{RpcClient, RpcError, Unauthorized};
 use crate::theme::Theme;
 use crate::ui;
@@ -38,6 +39,7 @@ pub struct Options {
     /// A token from the environment, instead of one issued for this run.
     pub token: Option<String>,
     pub runtime_mode: String,
+    pub icons: Icons,
 }
 
 pub async fn run(options: Options) -> anyhow::Result<()> {
@@ -49,7 +51,13 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         }
     };
     let session = Arc::new(Mutex::new(session));
-    let result = with_session(&options.local, session.clone(), options.runtime_mode).await;
+    let result = with_session(
+        &options.local,
+        session.clone(),
+        options.runtime_mode,
+        options.icons,
+    )
+    .await;
     let revoked = options.local.revoke(&*session.lock().await).await;
     result?;
     revoked.context("a sessão temporária não foi revogada; ela expira em 12 h")
@@ -59,6 +67,7 @@ async fn with_session(
     local: &Local,
     session: Arc<Mutex<Session>>,
     runtime_mode: String,
+    icons: Icons,
 ) -> anyhow::Result<()> {
     // The first connection happens before the screen changes, so its errors stay readable.
     let client = RpcClient::connect(&local.origin()?, &session.lock().await.token).await?;
@@ -75,6 +84,7 @@ async fn with_session(
     let mut server = Server::new(link, events, runtime_mode.clone());
     let mut app = App::new();
     app.runtime_mode = runtime_mode;
+    app.icons = icons;
     let variable = |name| std::env::var(name).ok();
     app.theme = Theme::detect(
         variable("COLORTERM").as_deref(),

@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph};
 
 use crate::app::{App, Focus, Mode, Target};
+use crate::icons::Icons;
 use crate::input::Input;
 use crate::markdown::{Look, render};
 use crate::request::Kind;
@@ -95,22 +96,20 @@ fn tinted_pane(app: &App, focus: Focus, title: String, color: Color) -> Block<'s
         .title(Span::styled(format!(" {title} "), title_style))
 }
 
-fn status_style(status: Status, theme: &Theme) -> (char, Style) {
-    let (icon, color) = match status {
-        Status::PendingApproval => ('!', theme.yellow),
-        Status::AwaitingInput | Status::NeedsYou => ('?', theme.magenta),
-        Status::GuestRequest => ('@', theme.magenta),
-        Status::Working | Status::SettingUp => ('●', theme.blue),
-        Status::Failed => ('✗', theme.red),
-        Status::Limited => ('◌', theme.orange),
-        Status::PlanReady => ('▣', theme.purple),
-        Status::Completed => ('✓', theme.green),
+fn status_style(status: Status, theme: &Theme) -> Style {
+    Style::new().fg(match status {
+        Status::PendingApproval => theme.yellow,
+        Status::AwaitingInput | Status::NeedsYou | Status::GuestRequest => theme.magenta,
+        Status::Working | Status::SettingUp => theme.blue,
+        Status::Failed => theme.red,
+        Status::Limited => theme.orange,
+        Status::PlanReady => theme.purple,
+        Status::Completed => theme.green,
         Status::Connecting | Status::Reconnecting | Status::Offline | Status::Waiting => {
-            ('◌', theme.fg_dark)
+            theme.fg_dark
         }
-        Status::Idle => ('·', theme.muted),
-    };
-    (icon, Style::new().fg(color))
+        Status::Idle => theme.muted,
+    })
 }
 
 /// Idle threads carry no label.
@@ -131,7 +130,11 @@ fn filled(mut line: Line<'static>, room: usize) -> Line<'static> {
 
 fn draw_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     let theme = app.theme;
-    let block = pane(app, Focus::Sidebar, "conversas".into());
+    let block = pane(
+        app,
+        Focus::Sidebar,
+        format!("{}conversas", app.icons.pane(Focus::Sidebar)),
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let rows = app.rows();
@@ -191,19 +194,20 @@ fn sidebar_row(app: &App, row: &Row, room: usize) -> Line<'static> {
             status,
         } => {
             let fold = Style::new().fg(theme.muted);
+            let icon = format!("{} ", app.icons.project(app.is_collapsed(id)));
             let bold = Style::new().fg(theme.fg).add_modifier(Modifier::BOLD);
             if !app.is_collapsed(id) {
                 let title = fit(title, room.saturating_sub(2));
-                return Line::from(vec![Span::styled("▾ ", fold), Span::styled(title, bold)]);
+                return Line::from(vec![Span::styled(icon, fold), Span::styled(title, bold)]);
             }
-            let (_, style) = status_style(*status, &theme);
+            let style = status_style(*status, &theme);
             let label = status_label(*status);
             let count = format!(" ({threads})");
             let room = room.saturating_sub(width(label) + width(&count) + 3);
             let title = fit(title, room);
             let gap = " ".repeat(room.saturating_sub(width(&title)) + 1);
             Line::from(vec![
-                Span::styled("▸ ", fold),
+                Span::styled(icon, fold),
                 Span::styled(title, bold),
                 Span::styled(count, theme.muted()),
                 Span::raw(gap),
@@ -219,13 +223,14 @@ fn sidebar_row(app: &App, row: &Row, room: usize) -> Line<'static> {
             last,
             ..
         } => {
-            let (icon, style) = status_style(*status, &theme);
+            let icon = app.icons.status(*status);
+            let style = status_style(*status, &theme);
             let label = match status {
                 Status::Idle if *settled => "encerrada",
                 status => status_label(*status),
             };
             let guide = if *last { "└ " } else { "├ " };
-            let pin = if *pinned { "^" } else { "" };
+            let pin = if *pinned { app.icons.pinned() } else { "" };
             let room = room.saturating_sub(width(label) + 5);
             let title_style = if app.open_thread() == Some(id) {
                 Style::new().fg(theme.cyan).add_modifier(Modifier::BOLD)
@@ -259,8 +264,9 @@ fn draw_chat(frame: &mut Frame, app: &mut App, area: Rect) {
     });
     let status = status.filter(|status| *status != Status::Idle);
     let status = status.map(|status| {
-        let (icon, style) = status_style(status, &theme);
-        Span::styled(format!(" {icon} {} ", status.label()), style)
+        let icon = app.icons.status(status);
+        let text = format!(" {icon} {} ", status.label());
+        Span::styled(text, status_style(status, &theme))
     });
     let room = usize::from(area.width).saturating_sub(6);
     // The status is only drawn, and only takes room, if enough is left for the title.
@@ -290,7 +296,11 @@ fn draw_chat(frame: &mut Frame, app: &mut App, area: Rect) {
         .map(|(revision, width, _)| (*revision, *width))
         != Some(key)
     {
-        app.chat_cache = Some((key.0, key.1, transcript(view, inner.width, theme)));
+        app.chat_cache = Some((
+            key.0,
+            key.1,
+            transcript(view, inner.width, theme, app.icons),
+        ));
     }
     let lines = app
         .chat_cache
@@ -338,7 +348,7 @@ fn welcome(theme: &Theme) -> Vec<Line<'static>> {
     lines
 }
 
-fn transcript(view: &ThreadView, room: u16, theme: Theme) -> Vec<Line<'static>> {
+fn transcript(view: &ThreadView, room: u16, theme: Theme, icons: Icons) -> Vec<Line<'static>> {
     if !view.loaded {
         return vec![Line::styled("carregando…", theme.muted())];
     }
@@ -356,13 +366,19 @@ fn transcript(view: &ThreadView, room: u16, theme: Theme) -> Vec<Line<'static>> 
             lines.push(Line::default());
         }
         before = Some(entry.kind);
-        lines.extend(message(&entry, &mut role, room, theme));
+        lines.extend(message(&entry, &mut role, room, theme, icons));
     }
     lines
 }
 
 /// One entry. The agent is only named again after someone else has spoken.
-fn message(entry: &Entry, role: &mut &'static str, room: u16, theme: Theme) -> Vec<Line<'static>> {
+fn message(
+    entry: &Entry,
+    role: &mut &'static str,
+    room: u16,
+    theme: Theme,
+    icons: Icons,
+) -> Vec<Line<'static>> {
     let (label, color) = match entry.kind {
         EntryKind::User => ("você", theme.blue),
         EntryKind::Queued => ("você (na fila)", theme.muted),
@@ -379,11 +395,8 @@ fn message(entry: &Entry, role: &mut &'static str, room: u16, theme: Theme) -> V
     if !label.is_empty() {
         if named {
             let style = Style::new().fg(color).add_modifier(Modifier::BOLD);
-            let text = match entry.kind {
-                EntryKind::Assistant => format!("◆ {label}"),
-                _ => label.to_string(),
-            };
-            lines.push(Line::styled(text, style));
+            let icon = icons.role(entry.kind);
+            lines.push(Line::styled(format!("{icon}{label}"), style));
         }
         *role = label;
     }
@@ -542,12 +555,15 @@ fn draw_request(
         .pending()
         .first()
         .map(|request| matches!(request.kind, Kind::Approval { .. }));
-    let (title, color) = if kind == Some(true) {
-        ("! aprovação pendente", app.theme.yellow)
+    let (status, title, color) = if kind == Some(true) {
+        let status = Status::PendingApproval;
+        (status, status.label(), app.theme.yellow)
     } else {
-        ("? o agente pergunta", app.theme.magenta)
+        let title = "o agente pergunta";
+        (Status::AwaitingInput, title, app.theme.magenta)
     };
-    let block = tinted_pane(app, Focus::Request, title.into(), color);
+    let title = format!("{} {title}", app.icons.status(status));
+    let block = tinted_pane(app, Focus::Request, title, color);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let [top, bottom] =
@@ -575,14 +591,15 @@ fn draw_request(
 }
 
 fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
+    let icon = app.icons.pane(Focus::Composer);
     let title = match &app.target {
-        None => "mensagem".into(),
+        None => format!("{icon}mensagem"),
         Some(Target::Thread(id)) => {
             let mode = app
                 .shell
                 .thread(id)
                 .map_or("", |thread| &thread.runtime_mode);
-            format!("mensagem · {}", clean_line(mode))
+            format!("{icon}mensagem · {}", clean_line(mode))
         }
         Some(Target::New(project)) => {
             let name = app
@@ -595,7 +612,8 @@ fn draw_composer(frame: &mut Frame, app: &App, area: Rect) {
                 .and_then(|model| model["model"].as_str())
                 .unwrap_or("sem modelo");
             format!(
-                "nova conversa em {name} · {} · {}",
+                "{}nova conversa em {name} · {} · {}",
+                app.icons.new_chat(),
                 clean_line(model),
                 app.runtime_mode
             )
@@ -639,11 +657,12 @@ fn draw_terminal(frame: &mut Frame, app: &App, area: Rect) {
         return;
     };
     let title = match &terminal.status {
-        TermStatus::Starting => "terminal · iniciando".into(),
-        TermStatus::Running if terminal.screen().scrollback() > 0 => "terminal · histórico".into(),
-        TermStatus::Running => "terminal".into(),
-        TermStatus::Ended(why) => format!("terminal · {why} · i reabre"),
+        TermStatus::Starting => "terminal · iniciando",
+        TermStatus::Running if terminal.screen().scrollback() > 0 => "terminal · histórico",
+        TermStatus::Running => "terminal",
+        TermStatus::Ended(why) => &format!("terminal · {why} · i reabre"),
     };
+    let title = format!("{}{title}", app.icons.pane(Focus::Terminal));
     let block = pane(app, Focus::Terminal, title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -719,17 +738,23 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     };
     let connection = match app.connection {
         Connection::Connected => "",
-        Connection::Connecting => " conectando… ",
-        Connection::Reconnecting => " reconectando… ",
-        Connection::Offline => " offline ",
+        Connection::Connecting => "conectando…",
+        Connection::Reconnecting => "reconectando…",
+        Connection::Offline => "offline",
+    };
+    let connection = if connection.is_empty() {
+        String::new()
+    } else {
+        format!(" {}{connection} ", app.icons.disconnected())
     };
     let place = match app.focus {
-        Focus::Sidebar => " conversas ",
-        Focus::Chat => " conversa ",
-        Focus::Request => " pedido ",
-        Focus::Composer => " mensagem ",
-        Focus::Terminal => " terminal ",
+        Focus::Sidebar => "conversas",
+        Focus::Chat => "conversa",
+        Focus::Request => "pedido",
+        Focus::Composer => "mensagem",
+        Focus::Terminal => "terminal",
     };
+    let place = format!(" {}{place} ", app.icons.pane(app.focus));
     let hints = match (app.focus, app.mode) {
         (Focus::Terminal, Mode::Insert) => "Ctrl+] volta ao NORMAL · Ctrl+t esconde",
         (Focus::Terminal, _) => "i digita · j/k histórico · Ctrl+h/k foco · Ctrl+t esconde",

@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod auth;
+pub mod icons;
 pub mod input;
 pub mod keys;
 pub mod markdown;
