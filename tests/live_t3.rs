@@ -336,6 +336,47 @@ fn chats_approvals_and_questions() {
     );
 }
 
+/// Chats that exist before the client connects, started like an agent or `t3 thread` does.
+#[test]
+#[ignore = "starts an isolated real T3 server"]
+fn lists_finished_mcp_threads_that_already_existed() {
+    let server = Server::start("existing");
+    let project = server.path("proj").display().to_string();
+    let start = |text: &str| {
+        let model = ["--provider", "codex", "--model", "fake-model"];
+        let id = server.t3(&[&["thread", "start", &project, text][..], &model].concat());
+        let id = id.trim().to_string();
+        assert!(id.starts_with("mcp:"), "{id}");
+        id
+    };
+    let threads: Vec<_> = (1..=7).map(|n| start(&format!("partida {n}"))).collect();
+    let list = || server.t3(&["thread", "list", "--project", &project]);
+    let deadline = Instant::now() + PATIENCE;
+    while list().matches("completed").count() < 7 {
+        assert!(Instant::now() < deadline, "{}", list());
+        sleep(Duration::from_millis(200));
+    }
+    server.t3(&["thread", "settle", &threads[0]]);
+    assert_eq!(list().matches("mcp:").count(), 7, "{}", list());
+
+    let mut tui = Tui::start(&server);
+    tui.see("sandbox");
+    // The server follows its first snapshot with one that only carries project metadata.
+    sleep(Duration::from_secs(3));
+    for n in 1..=7 {
+        tui.see(&format!("partida {n}"));
+    }
+    tui.see("├ ").see("└ ✓ partida 1");
+    tui.keys("h").see("▸ sandbox (7)").gone("partida 1");
+    // T3 puts a note before messages sent through its tools, so the echo starts with that.
+    tui.keys("ll\r").see("┌ partida 7 ─").see("eco: [T3 Code");
+    tui.keys("\x08").keys("G\r").see("┌ partida 1 ─");
+    // Once read, nothing outranks its being settled.
+    tui.see("encerrada");
+    tui.keys("q");
+    assert!(tui.exit().success());
+}
+
 #[test]
 #[ignore = "starts an isolated real T3 server"]
 fn terminal_keys_lifecycle_and_clean_exit() {

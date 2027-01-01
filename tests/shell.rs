@@ -71,20 +71,86 @@ fn groups_by_project_pins_first_then_latest_user_message() {
 }
 
 #[test]
-fn hides_archived_settled_and_subagent_threads() {
+fn hides_archived_deleted_and_nested_threads() {
+    let nested = |lineage: Value| json!({"lineage": lineage});
     let store = store(
         vec![project("p1")],
         vec![
             thread("a", json!({})),
             thread("arch", json!({"archivedAt": "2026-01-01T00:00:00.000Z"})),
-            thread("done", json!({"settledOverride": "settled"})),
+            thread("del", json!({"deletedAt": "2026-01-01T00:00:00.000Z"})),
             thread(
                 "kid",
-                json!({"lineage": {"parentThreadId": "a", "relationshipToParent": "subagent"}}),
+                nested(json!({"parentThreadId": "a", "relationshipToParent": "subagent"})),
+            ),
+            thread(
+                "side",
+                nested(
+                    json!({"parentThreadId": "a", "relationshipToParent": "fork", "sideChat": true}),
+                ),
+            ),
+            thread(
+                "step",
+                nested(
+                    json!({"parentThreadId": null, "relationshipToParent": null, "workflowStep": true}),
+                ),
             ),
         ],
     );
     assert_eq!(ids(&store), ["p1", "a"]);
+}
+
+/// Seven finished chats started over MCP, as `t3 thread list` shows them.
+fn mcp_threads() -> Vec<Value> {
+    (0..7)
+        .map(|n| {
+            thread(
+                &format!("mcp:0b9f6a52-5d0e-4c1c-9a55-00000000000{n}"),
+                json!({
+                    "latestRunId": format!("r{n}"), "status": "completed", "activityRunStatus": null,
+                    "latestRunCompletedAt": "2026-01-01T10:00:00.000Z",
+                    "latestUserMessageAt": format!("2026-01-01T0{}:00:00.000Z", 9 - n),
+                    "creationSource": "mcp", "delegatedFrom": null
+                }),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn completed_mcp_threads_survive_a_project_metadata_refresh() {
+    let mut store = store(vec![project("p1"), project("p2")], mcp_threads());
+    let listed = ids(&store);
+    assert_eq!(listed.len(), 9);
+    // T3 sends this once it knows the repository of a project: same kind, but only that project
+    // and never a thread. The marker is what tells it from a real snapshot.
+    store.apply(&json!({
+        "kind": "snapshot", "resolvedRepositoryIdentityRoots": ["/w/p1"],
+        "snapshot": {"snapshotSequence": 1, "projects": [project("p1")], "threads": [], "archivedThreads": []}
+    }));
+    assert_eq!(ids(&store), listed);
+    // An unmarked one still replaces everything.
+    store.apply(&json!({"kind": "snapshot", "snapshot": {"snapshotSequence": 2, "projects": [project("p2")], "threads": []}}));
+    assert_eq!(ids(&store), ["p2"]);
+}
+
+#[test]
+fn settled_threads_stay_listed_after_the_others() {
+    let store = store(
+        vec![project("p1")],
+        vec![
+            thread(
+                "settled",
+                json!({"settledOverride": "settled", "latestUserMessageAt": "2026-01-01T12:00:00.000Z",
+                    "latestRunId": "r", "status": "completed"}),
+            ),
+            thread("active", json!({"settledOverride": "active"})),
+            thread("open", json!({})),
+        ],
+    );
+    assert_eq!(ids(&store), ["p1", "open", "active", "settled"]);
+    // Being settled never outranks what the thread itself reports.
+    assert_eq!(status(&store, "settled"), Status::Idle);
 }
 
 #[test]

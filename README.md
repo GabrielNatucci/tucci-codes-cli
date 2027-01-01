@@ -8,7 +8,7 @@ O `tucci` é só uma interface: conversas, agentes e terminais são os do servid
 
 - Linux (testado) ou outro Unix. Windows não funciona.
 - Rust 1.88 ou mais novo, para compilar.
-- O `t3` oficial no `PATH`. Testado com `v0.1.19-nightly.20261231.7085`; o protocolo é interno do T3 e pode mudar em outras versões.
+- O `t3` oficial no `PATH`. Testado com `v0.1.18` e `v0.1.19-nightly.20261231.7085`; o protocolo é interno do T3 e pode mudar em outras versões.
 - Um servidor T3 rodando nesta máquina, com ao menos um projeto e um provedor configurado.
 
 ## Instalar e rodar
@@ -48,6 +48,7 @@ O modo atual aparece no canto inferior esquerdo.
 | `Ctrl+h` `Ctrl+j` `Ctrl+k` `Ctrl+l` | Move o foco entre os painéis |
 | `j` `k` ou setas | Move a seleção na lista; rola a conversa ou o terminal |
 | `g` `G`, `Ctrl+d` `Ctrl+u`, `PageDown` `PageUp` | Início, fim, meia página |
+| `h` `l` ou setas | Na lista: `h` vai ao projeto e, nele, recolhe; `l` expande e depois vai à primeira conversa |
 | `Enter` | Na lista, abre a conversa |
 | `n` | Nova conversa no projeto selecionado |
 | `i` | Escreve (na conversa, na resposta ou no terminal, conforme o foco) |
@@ -76,7 +77,7 @@ A ordem de prioridade é a da barra lateral do T3. Vale o primeiro que se aplica
 7. concluído (ainda não lido)
 8. ocioso, sem rótulo
 
-Pedidos de subagentes aparecem na conversa principal.
+Pedidos de subagentes aparecem na conversa principal. Um projeto recolhido mostra o status mais urgente das suas conversas.
 
 ## Como funciona
 
@@ -99,7 +100,9 @@ Pedidos de subagentes aparecem na conversa principal.
 - Só o servidor T3 local; não há ambientes remotos nem HTTPS.
 - Só o histórico que o T3 envia ao abrir a conversa. O restante deve ser visto no T3.
 - O texto do agente chega como o servidor o entrega. Na configuração padrão testada, a resposta aparece inteira ao terminar.
-- Conversas arquivadas, encerradas e de subagentes não aparecem na lista. As adiadas aparecem como as outras.
+- Conversas arquivadas, apagadas, de subagentes, laterais e de etapas de workflow não aparecem na lista. As adiadas aparecem como as outras.
+- As encerradas (o T3 encerra sozinho as paradas há dias) ficam no fim do projeto, esmaecidas. Não há uma seção separada para elas, como no app.
+- Projetos recolhidos voltam a abrir quando o `tucci` reinicia.
 - Uma conversa nova usa a pasta do projeto (sem worktree), o modelo padrão do projeto ou do primeiro provedor pronto, e a primeira linha como título.
 - Não há anexos, troca de modelo, interrupção do agente, nem renomear ou arquivar.
 - Pedidos de segredo, link ou ferramenta dinâmica são mostrados, mas precisam ser respondidos no T3.

@@ -3,7 +3,8 @@
 
 use crate::shell::ThreadShell;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Ordered by precedence: the smallest is the most pressing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
     PendingApproval,
     AwaitingInput,

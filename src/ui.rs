@@ -92,6 +92,14 @@ fn status_style(status: Status) -> (char, Style) {
     (icon, Style::new().fg(color))
 }
 
+/// Idle threads carry no label.
+fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Idle => "",
+        status => status.label(),
+    }
+}
+
 fn draw_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     let block = pane(app, Focus::Sidebar, "conversas".into());
     let inner = block.inner(area);
@@ -119,32 +127,56 @@ fn draw_sidebar(frame: &mut Frame, app: &App, area: Rect) {
         .take(height)
         .map(|(at, row)| {
             let line = match row {
-                Row::Project { title, .. } => {
-                    Line::styled(fit(title, width), Style::new().add_modifier(Modifier::BOLD))
+                Row::Project {
+                    id,
+                    title,
+                    threads,
+                    status,
+                } => {
+                    let bold = Style::new().add_modifier(Modifier::BOLD);
+                    if app.is_collapsed(id) {
+                        let (_, style) = status_style(*status);
+                        let label = status_label(*status);
+                        let count = format!(" ({threads})");
+                        let room = width.saturating_sub(label.width() + count.width() + 3);
+                        let title = fit(title, room);
+                        let gap = " ".repeat(room.saturating_sub(title.width()) + 1);
+                        Line::from(vec![
+                            Span::styled(format!("▸ {title}"), bold),
+                            Span::styled(count, DIM),
+                            Span::raw(gap),
+                            Span::styled(label, style),
+                        ])
+                    } else {
+                        Line::styled(format!("▾ {}", fit(title, width.saturating_sub(2))), bold)
+                    }
                 }
                 Row::Thread {
                     id,
                     title,
                     status,
                     pinned,
+                    settled,
+                    last,
                     ..
                 } => {
                     let (icon, style) = status_style(*status);
-                    let label = if *status == Status::Idle {
-                        ""
-                    } else {
-                        status.label()
+                    let label = match status {
+                        Status::Idle if *settled => "encerrada",
+                        status => status_label(*status),
                     };
+                    let guide = if *last { "└ " } else { "├ " };
                     let pin = if *pinned { "^" } else { "" };
-                    let room = width.saturating_sub(label.width() + 4);
-                    let mut title_style = Style::new();
+                    let room = width.saturating_sub(label.width() + 5);
+                    let mut title_style = if *settled { DIM } else { Style::new() };
                     if app.open_thread() == Some(id) {
                         title_style = title_style.add_modifier(Modifier::UNDERLINED);
                     }
                     let title = fit(&format!("{pin}{title}"), room);
                     let gap = " ".repeat(room.saturating_sub(title.width()) + 1);
                     Line::from(vec![
-                        Span::styled(format!(" {icon} "), style),
+                        Span::styled(guide, DIM),
+                        Span::styled(format!("{icon} "), style),
                         Span::styled(title, title_style),
                         Span::raw(gap),
                         Span::styled(label, style),
@@ -500,7 +532,9 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         (Focus::Request, Mode::Insert) => "Enter responde · Esc volta",
         (Focus::Request, _) => "j/k escolhe · espaço marca · i escreve · Enter confirma",
         (_, Mode::Insert) => "Enter envia · Alt+Enter nova linha · Esc NORMAL",
-        (Focus::Sidebar, _) => "j/k · Enter abre · n nova · i escreve · Ctrl+l foco · q sai",
+        (Focus::Sidebar, _) => {
+            "j/k · h/l recolhe/expande · Enter abre · n nova · i escreve · Ctrl+l foco · q sai"
+        }
         _ => "j/k rola · i escreve · a responde · Ctrl+h/j/k/l foco · Ctrl+t terminal · q sai",
     };
     let hint = app.notice.as_deref().unwrap_or(hint);

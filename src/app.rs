@@ -119,6 +119,8 @@ pub struct App {
     pub connection: Connection,
     pub shell: ShellStore,
     pub selected: Option<String>,
+    /// Projects whose threads are folded away in the sidebar.
+    collapsed: HashSet<String>,
     pub view: Option<ThreadView>,
     pub target: Option<Target>,
     /// Shown for new threads; the runtime sends the same value.
@@ -160,6 +162,7 @@ impl App {
             connection: Connection::Connecting,
             shell: ShellStore::default(),
             selected: None,
+            collapsed: HashSet::new(),
             view: None,
             target: None,
             runtime_mode: "approval-required".into(),
@@ -203,8 +206,18 @@ impl App {
         self.terms.get(self.open_thread()?)
     }
 
+    /// The sidebar's visible rows.
     pub fn rows(&self) -> Vec<Row> {
-        self.shell.rows(self.connection)
+        let mut rows = self.shell.rows(self.connection);
+        rows.retain(|row| match row {
+            Row::Project { .. } => true,
+            Row::Thread { project_id, .. } => !self.is_collapsed(project_id),
+        });
+        rows
+    }
+
+    pub fn is_collapsed(&self, project: &str) -> bool {
+        self.collapsed.contains(project)
     }
 
     /// The requests of the open thread this client has not answered yet.
@@ -297,6 +310,9 @@ impl App {
                 text,
                 result,
             } => {
+                if result.is_ok() {
+                    self.collapsed.remove(&project);
+                }
                 let target = Target::New(project);
                 match result {
                     Err(error) => self.give_back(target, text, &error),
@@ -514,6 +530,10 @@ impl App {
             KeyCode::Char('a') => return self.notify("nenhum pedido pendente nesta conversa"),
             KeyCode::Char('j') | KeyCode::Down => return self.step(1),
             KeyCode::Char('k') | KeyCode::Up => return self.step(-1),
+            KeyCode::Char('h') | KeyCode::Left if self.focus == Focus::Sidebar => self.fold(),
+            KeyCode::Char('l') | KeyCode::Right if self.focus == Focus::Sidebar => {
+                return self.unfold();
+            }
             KeyCode::Char('g') | KeyCode::Home => return self.jump(false),
             KeyCode::Char('G') | KeyCode::End => return self.jump(true),
             KeyCode::Char(' ') if self.focus == Focus::Request => {
@@ -582,6 +602,37 @@ impl App {
         self.set_focus(Focus::Composer);
         self.mode = Mode::Insert;
         vec![]
+    }
+
+    /// Goes from a thread to its project, and folds a project that is already selected.
+    fn fold(&mut self) {
+        let rows = self.rows();
+        match rows
+            .iter()
+            .find(|row| Some(row.id()) == self.selected.as_deref())
+        {
+            Some(Row::Thread { project_id, .. }) => self.selected = Some(project_id.clone()),
+            Some(Row::Project { id, .. }) => {
+                self.collapsed.insert(id.clone());
+            }
+            None => {}
+        }
+    }
+
+    /// Unfolds the selected project, or goes to its first thread if it is open.
+    fn unfold(&mut self) -> Vec<Effect> {
+        let rows = self.rows();
+        match rows
+            .iter()
+            .find(|row| Some(row.id()) == self.selected.as_deref())
+        {
+            Some(Row::Project { id, threads, .. })
+                if !self.collapsed.remove(id) && *threads > 0 =>
+            {
+                self.step(1)
+            }
+            _ => vec![],
+        }
     }
 
     fn step(&mut self, delta: isize) -> Vec<Effect> {

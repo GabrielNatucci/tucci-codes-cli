@@ -63,8 +63,10 @@ pub struct ThreadShell {
     parent_id: Option<String>,
     is_subagent: bool,
     is_side_chat: bool,
+    is_workflow_step: bool,
     provider_native: bool,
     archived: bool,
+    deleted: bool,
     settled: bool,
     pinned: bool,
 }
@@ -128,8 +130,10 @@ impl ThreadShell {
             parent_id: text(lineage, "parentThreadId"),
             is_subagent: lineage["relationshipToParent"] == "subagent",
             is_side_chat: lineage["sideChat"] == true,
+            is_workflow_step: lineage["workflowStep"] == true,
             provider_native: value["creationSource"] == "provider",
             archived: value["archivedAt"].is_string(),
+            deleted: value["deletedAt"].is_string(),
             settled: value["settledOverride"] == "settled",
             pinned: value["pinnedAt"].is_string(),
         })
@@ -260,8 +264,10 @@ impl ThreadShell {
                     && after(self.latest_run_completed_at)))
     }
 
+    /// Settled threads are listed too: T3 settles finished chats by itself, and they stay valid.
     fn is_listed(&self) -> bool {
-        !self.archived && !self.settled && !self.is_subagent && !self.is_side_chat
+        let nested = self.is_subagent || self.is_side_chat || self.is_workflow_step;
+        !self.archived && !self.deleted && !nested
     }
 }
 
@@ -279,6 +285,9 @@ pub enum Row {
     Project {
         id: String,
         title: String,
+        threads: usize,
+        /// The strongest status among its threads, for when they are not shown.
+        status: Status,
     },
     Thread {
         id: String,
@@ -286,6 +295,9 @@ pub enum Row {
         title: String,
         status: Status,
         pinned: bool,
+        settled: bool,
+        /// The last thread of its project, which closes the tree guide.
+        last: bool,
     },
 }
 
@@ -316,6 +328,9 @@ impl ShellStore {
     /// Applies one item of the shell stream. Kinds this client does not know are skipped.
     pub fn apply(&mut self, item: &Value) {
         match item["kind"].as_str() {
+            // Marked snapshots only carry what T3 found out about some projects' repositories.
+            // Their thread list is always empty and says nothing about the threads.
+            Some("snapshot") if item["resolvedRepositoryIdentityRoots"].is_array() => {}
             Some("snapshot") => {
                 let snapshot = &item["snapshot"];
                 let list = |key: &str| snapshot[key].as_array().cloned().unwrap_or_default();
@@ -364,10 +379,6 @@ impl ShellStore {
         let requests = self.subagent_requests();
         let mut rows = Vec::new();
         for project in self.projects.iter().filter(|project| !project.archived) {
-            rows.push(Row::Project {
-                id: project.id.clone(),
-                title: project.title.clone(),
-            });
             let mut threads: Vec<_> = self
                 .threads
                 .values()
@@ -376,22 +387,37 @@ impl ShellStore {
             threads.sort_by_key(|thread| {
                 let recent = thread.latest_user_message_at.or(thread.updated_at);
                 (
+                    thread.settled,
                     Reverse(thread.pinned),
                     Reverse(recent),
                     Reverse(thread.id.clone()),
                 )
             });
-            rows.extend(threads.into_iter().map(|thread| Row::Thread {
-                id: thread.id.clone(),
-                project_id: project.id.clone(),
-                title: thread.title.clone(),
-                status: resolve(
-                    thread,
-                    requests.get(thread.id.as_str()).copied(),
-                    connection,
-                ),
-                pinned: thread.pinned,
-            }));
+            let statuses: Vec<_> = threads
+                .iter()
+                .map(|thread| {
+                    let request = requests.get(thread.id.as_str()).copied();
+                    resolve(thread, request, connection)
+                })
+                .collect();
+            rows.push(Row::Project {
+                id: project.id.clone(),
+                title: project.title.clone(),
+                threads: threads.len(),
+                status: statuses.iter().copied().min().unwrap_or(Status::Idle),
+            });
+            let count = threads.len();
+            rows.extend(threads.into_iter().zip(statuses).enumerate().map(
+                |(at, (thread, status))| Row::Thread {
+                    id: thread.id.clone(),
+                    project_id: project.id.clone(),
+                    title: thread.title.clone(),
+                    status,
+                    pinned: thread.pinned,
+                    settled: thread.settled,
+                    last: at + 1 == count,
+                },
+            ));
         }
         rows
     }

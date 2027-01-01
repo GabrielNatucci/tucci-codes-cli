@@ -137,6 +137,103 @@ fn selection_follows_the_thread_when_rows_move() {
 }
 
 #[test]
+fn a_project_metadata_refresh_keeps_the_chats_and_the_selection() {
+    let mut d = Driver::new();
+    d.typed("jj");
+    d.on(Event::Shell(json!({
+        "kind": "snapshot", "resolvedRepositoryIdentityRoots": ["/w/p1"],
+        "snapshot": {"projects": [{"id": "p1", "title": "projeto p1", "workspaceRoot": "/w/p1"}], "threads": []}
+    })));
+    assert_eq!(d.app.selected.as_deref(), Some("a"));
+    let screen = d.screen();
+    for wanted in ["conversa a", "conversa b", "projeto p2"] {
+        assert!(screen.contains(wanted), "missing {wanted}:\n{screen}");
+    }
+}
+
+#[test]
+fn chats_are_drawn_as_children_of_their_project() {
+    let mut d = Driver::new();
+    d.on(updated(thread(
+        "a",
+        1,
+        json!({"settledOverride": "settled"}),
+    )));
+    let screen = d.screen();
+    for wanted in [
+        "▾ projeto p1",
+        "├ · conversa b",
+        "└ · conversa a",
+        "encerrada",
+        "▾ projeto p2",
+    ] {
+        assert!(screen.contains(wanted), "missing {wanted}:\n{screen}");
+    }
+}
+
+#[test]
+fn h_and_l_walk_the_tree_without_leaving_the_sidebar() {
+    let mut d = Driver::new();
+    let selected = |d: &Driver| d.app.selected.clone().unwrap();
+    d.typed("jjh");
+    assert_eq!(selected(&d), "p1", "h goes to the parent first");
+    d.typed("h");
+    let screen = d.screen();
+    assert!(
+        screen.contains("▸ projeto p1 (2)") && !screen.contains("conversa a"),
+        "{screen}"
+    );
+    d.typed("j");
+    assert_eq!(selected(&d), "p2", "hidden chats are skipped");
+    d.typed("kl");
+    assert_eq!(selected(&d), "p1", "l only expands");
+    assert!(d.screen().contains("conversa a"));
+    d.typed("l");
+    assert_eq!(selected(&d), "b", "then it goes to the first chat");
+    d.typed("l");
+    assert_eq!(selected(&d), "b");
+    assert_eq!((d.at(), d.take()), ((Focus::Sidebar, Mode::Normal), vec![]));
+    // Elsewhere the keys keep doing nothing.
+    d.open_b().typed("hl");
+    assert_eq!(
+        (d.app.focus, selected(&d)),
+        (Focus::Chat, d.app.open_thread().unwrap().to_string())
+    );
+}
+
+#[test]
+fn a_collapsed_project_still_shows_what_needs_attention() {
+    let mut d = Driver::new();
+    d.typed("h");
+    let request = json!({"id": "q", "kind": "command", "createdAt": "2026-01-01T10:00:00.000Z"});
+    d.on(updated(thread(
+        "a",
+        1,
+        json!({"latestRunId": "r", "status": "running", "pendingRuntimeRequest": request}),
+    )));
+    let screen = d.screen();
+    assert!(
+        screen.contains("▸ projeto p1 (2)") && screen.contains("aprovação pendente"),
+        "{screen}"
+    );
+    assert_eq!(d.app.selected.as_deref(), Some("p1"));
+}
+
+#[test]
+fn a_new_chat_opens_its_collapsed_project() {
+    let mut d = Driver::new();
+    d.typed("hnoi").press(KeyCode::Enter);
+    d.on(Event::Launched {
+        project: "p1".into(),
+        text: "oi".into(),
+        result: Ok("novo".into()),
+    });
+    d.on(updated(thread("novo", 9, json!({}))));
+    assert_eq!(d.app.selected.as_deref(), Some("novo"));
+    assert!(d.screen().contains("conversa novo"));
+}
+
+#[test]
 fn ctrl_hjkl_moves_between_panes() {
     let mut d = Driver::new();
     d.open_b();
